@@ -1,2 +1,20 @@
-# Auto detect text files and perform LF normalization
+# Set default line endings to LF for all text files
 * text=auto
+
+# Explicitly set line endings for specific file types if needed
+*.java text eol=lf
+*.gradle text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.xml text eol=lf
+*.properties text eol=lf
+
+# Treat certain files as binary to prevent Git from trying to diff them
+*.jar binary
+*.war binary
+*.zip binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.pdf binary
