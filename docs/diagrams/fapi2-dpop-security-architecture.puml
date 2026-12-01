@@ -7,13 +7,6 @@ skinparam defaultFontSize 10
 
 title "FAPI 2.0 + DPoP Security Architecture\nRFC 9449 Compliant | Banking-Grade Security Implementation"
 
-' Define colors
-!define SECURITY_CRITICAL #FF4444
-!define SECURITY_HIGH #FF8800
-!define SECURITY_MEDIUM #FFBB00
-!define SECURITY_LOW #88DD44
-!define DATA_FLOW #4444FF
-
 ' Client Side
 package "Client Application" as client #F0F8FF {
   rectangle "Banking Web App\nSPA/Mobile" as webapp
@@ -23,7 +16,7 @@ package "Client Application" as client #F0F8FF {
 }
 
 ' Keycloak FAPI 2.0 Realm
-package "Keycloak FAPI 2.0 Identity Provider" as keycloak_realm #SECURITY_CRITICAL {
+package "Keycloak FAPI 2.0 Identity Provider" as keycloak_realm #FF4444 {
   rectangle "FAPI 2.0 Realm\nbanking-fapi2" as fapi_realm
   rectangle "Private Key JWT\nClient Authentication" as private_key_jwt
   rectangle "DPoP Support\nToken Binding" as keycloak_dpop
@@ -31,7 +24,7 @@ package "Keycloak FAPI 2.0 Identity Provider" as keycloak_realm #SECURITY_CRITIC
 }
 
 ' API Gateway Security Layer
-package "API Gateway Security" as gateway_security #SECURITY_HIGH {
+package "API Gateway Security" as gateway_security #FF8800 {
   rectangle "Istio Ingress\nTLS Termination" as istio_ingress
   rectangle "Rate Limiting\n100 req/min" as rate_limiting
   rectangle "CORS Configuration\nFAPI Headers" as cors_config
@@ -39,7 +32,7 @@ package "API Gateway Security" as gateway_security #SECURITY_HIGH {
 }
 
 ' FAPI 2.0 Security Components
-package "FAPI 2.0 Security Layer" as fapi_security #SECURITY_HIGH {
+package "FAPI 2.0 Security Layer" as fapi_security #FF8800 {
   rectangle "PAR Controller\n/oauth2/par" as par_controller
   rectangle "Authorization Controller\n/oauth2/authorize" as auth_controller
   rectangle "Token Controller\n/oauth2/token" as token_controller
@@ -47,7 +40,7 @@ package "FAPI 2.0 Security Layer" as fapi_security #SECURITY_HIGH {
 }
 
 ' DPoP Security Components
-package "DPoP Security Layer (RFC 9449)" as dpop_security #SECURITY_CRITICAL {
+package "DPoP Security Layer (RFC 9449)" as dpop_security #FF4444 {
   rectangle "DPoP Validation Filter\nRequest Interception" as dpop_filter
   rectangle "DPoP Proof Validator\nRFC 9449 Compliance" as dpop_validator
   rectangle "JTI Replay Prevention\nRedis Storage" as jti_prevention
@@ -56,7 +49,7 @@ package "DPoP Security Layer (RFC 9449)" as dpop_security #SECURITY_CRITICAL {
 }
 
 ' Application Security
-package "Application Security" as app_security #SECURITY_MEDIUM {
+package "Application Security" as app_security #FFBB00 {
   rectangle "Security Annotations\n@DPoPSecured @FAPISecured" as security_annotations
   rectangle "Method-Level Security\n@PreAuthorize" as method_security
   rectangle "Audit Service\nCompliance Logging" as audit_service
@@ -64,21 +57,21 @@ package "Application Security" as app_security #SECURITY_MEDIUM {
 }
 
 ' Secure Controllers
-package "Secured Banking Controllers" as controllers #SECURITY_MEDIUM {
+package "Secured Banking Controllers" as controllers #FFBB00 {
   rectangle "SecureLoanController\nFAPI + DPoP" as loan_controller
   rectangle "PaymentController\nBanking Compliance" as payment_controller
   rectangle "AIAssistantController\nSecured AI" as ai_controller
 }
 
 ' Data Security
-package "Data Security Layer" as data_security #SECURITY_HIGH {
+package "Data Security Layer" as data_security #FF8800 {
   rectangle "PostgreSQL\nEncryption at Rest" as postgres_security
   rectangle "Redis Security\nDPoP JTI Storage" as redis_security
   rectangle "Kafka Security\nEncrypted Messaging" as kafka_security
 }
 
 ' Monitoring & Audit
-package "Security Monitoring" as monitoring #SECURITY_LOW {
+package "Security Monitoring" as monitoring #88DD44 {
   rectangle "FAPI Metrics\nSecurity Events" as fapi_metrics
   rectangle "DPoP Metrics\nValidation Stats" as dpop_metrics
   rectangle "Audit Logs\nELK Stack" as audit_logs
