@@ -43,7 +43,7 @@ The Enterprise Banking System follows a microservices architecture built on Doma
    - Port and adapter pattern
    - Testability and maintainability
 
-![Component Diagram](../generated-diagrams/Component%20Diagram_v1.0.0.svg)
+![Component Diagram](microservices/generated-diagrams/Component%20Diagram_v1.0.0.svg)
 
 ---
 
@@ -128,7 +128,7 @@ The system is organized into the following bounded contexts:
 - Authority level enforcement
 - Compliance tracking
 
-![Domain Model](../generated-diagrams/Domain%20Model_v1.0.0.svg)
+![Domain Model](../business-architecture/domain-models/generated-diagrams/Domain%20Model_v1.0.0.svg)
 
 ### Domain Events - Comprehensive Event-Driven Architecture
 
@@ -1658,4 +1658,4 @@ The Application Architecture of the Enterprise Banking System demonstrates a sop
 
 The architecture provides a solid foundation for the banking system that can evolve with changing business requirements while maintaining security, performance, and regulatory compliance standards.
 
-For deployment and operational details, refer to the [Infrastructure Architecture Guide](../technology-architecture/Infrastructure-Architecture-Guide.md) and [Security Architecture Overview](../security-architecture/Security-Architecture-Overview.md).
+For deployment and operational details, refer to the [Infrastructure Architecture Guide](../infrastructure-architecture/Infrastructure-Architecture-Guide.md) and [Security Architecture Overview](../security-architecture/Security-Architecture-Overview.md).

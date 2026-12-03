@@ -657,12 +657,12 @@ Our architecture documentation includes **14 comprehensive ADRs** covering all m
 
 | ADR | Title | Status | Category |
 |-----|-------|--------|----------|
-| [ADR-001](../decisions/ADR-001-hexagonal-architecture.md) | Hexagonal Architecture Pattern | Accepted | Architecture |
-| [ADR-002](../decisions/ADR-002-oauth2-keycloak-security.md) | OAuth 2.1 with Keycloak Security | Accepted | Security |
-| [ADR-003](../decisions/ADR-003-microservices-spring-boot.md) | Microservices with Spring Boot | Accepted | Technology |
-| [ADR-004](../decisions/ADR-004-database-postgresql-strategy.md) | PostgreSQL Database Strategy | Accepted | Data |
-| [ADR-005](../decisions/ADR-005-api-design-standards.md) | API Design Standards | Accepted | Integration |
-| [ADR-006](../decisions/ADR-006-monitoring-observability.md) | Monitoring and Observability | Accepted | Operations |
+| [ADR-001](../adr/ADR-002-hexagonal-architecture.md) | Hexagonal Architecture Pattern | Accepted | Architecture |
+| [ADR-002](../adr/ADR-004-oauth21-authentication.md) | OAuth 2.1 with Keycloak Security | Accepted | Security |
+| [ADR-003](../adr/ADR-001-domain-driven-design.md) | Microservices with Spring Boot | Accepted | Technology |
+| [ADR-004](../adr/ADR-003-saga-pattern.md) | PostgreSQL Database Strategy | Accepted | Data |
+| [ADR-005](../adr/ADR-005-istio-service-mesh.md) | API Design Standards | Accepted | Integration |
+| [ADR-006](../adr/ADR-006-zero-trust-security.md) | Monitoring and Observability | Accepted | Operations |
 | [ADR-007](../decisions/ADR-007-docker-multi-stage-architecture.md) | Docker Multi-Stage Architecture | Accepted | Deployment |
 | [ADR-008](../decisions/ADR-008-kubernetes-production-deployment.md) | Kubernetes Production Deployment | Accepted | Infrastructure |
 | [ADR-009](../decisions/ADR-009-aws-eks-infrastructure-design.md) | AWS EKS Infrastructure Design | Accepted | Cloud |

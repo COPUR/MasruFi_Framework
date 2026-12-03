@@ -1,19 +1,11 @@
 @startuml Comprehensive System Architecture - Enterprise Loan Management System
 
 !theme aws-orange
-!define RECTANGLE_STYLE(name) rectangle name as name##_rect
 skinparam backgroundColor #FFFFFF
 skinparam defaultFontName "Arial"
 skinparam defaultFontSize 10
 
 title "Enterprise Loan Management System - Comprehensive Architecture\nFAPI 2.0 + DPoP Security Profile | Production-Ready Banking Platform"
-
-' Define color schemes
-!define SECURITY_COLOR #FF6B35
-!define DOMAIN_COLOR #2E8B57
-!define INFRASTRUCTURE_COLOR #4169E1
-!define APPLICATION_COLOR #9932CC
-!define DATA_COLOR #DC143C
 
 ' External Systems
 package "External Systems" as external #F0F0F0 {
@@ -21,13 +13,13 @@ package "External Systems" as external #F0F0F0 {
   actor "Loan Officer" as officer
   actor "Underwriter" as underwriter
   
-  cloud "Keycloak\nFAPI 2.0 + DPoP" as keycloak #SECURITY_COLOR
+  cloud "Keycloak\nFAPI 2.0 + DPoP" as keycloak #FF6B35
   cloud "External APIs\n(Credit Bureau)" as external_apis
   cloud "Payment Gateway" as payment_gateway
 }
 
 ' API Gateway & Security Layer
-package "API Gateway & Security" as gateway #SECURITY_COLOR {
+package "API Gateway & Security" as gateway #FF6B35 {
   rectangle "Istio Service Mesh\nZero-Trust Security" as istio
   rectangle "FAPI 2.0 Security\nValidation" as fapi_validation
   rectangle "DPoP Validation\n(RFC 9449)" as dpop_validation
@@ -36,7 +28,7 @@ package "API Gateway & Security" as gateway #SECURITY_COLOR {
 }
 
 ' Application Layer
-package "Application Layer" as app_layer #APPLICATION_COLOR {
+package "Application Layer" as app_layer #9932CC {
   
   ' Core Controllers
   package "FAPI 2.0 Secured Controllers" as controllers {
@@ -57,7 +49,7 @@ package "Application Layer" as app_layer #APPLICATION_COLOR {
 }
 
 ' Domain Layer
-package "Domain Layer (DDD)" as domain_layer #DOMAIN_COLOR {
+package "Domain Layer (DDD)" as domain_layer #2E8B57 {
   
   package "Loan Bounded Context" as loan_context {
     rectangle "Loan Aggregate\nLoan, LoanInstallment" as loan_aggregate
@@ -83,7 +75,7 @@ package "Domain Layer (DDD)" as domain_layer #DOMAIN_COLOR {
 }
 
 ' Infrastructure Layer
-package "Infrastructure Layer" as infra_layer #INFRASTRUCTURE_COLOR {
+package "Infrastructure Layer" as infra_layer #4169E1 {
   
   package "Security Infrastructure" as security_infra {
     rectangle "DPoP Validation Service\nJTI Replay Prevention" as dpop_service
@@ -109,7 +101,7 @@ package "Infrastructure Layer" as infra_layer #INFRASTRUCTURE_COLOR {
 }
 
 ' Data Layer
-package "Data Layer" as data_layer #DATA_COLOR {
+package "Data Layer" as data_layer #DC143C {
   database "PostgreSQL\nPrimary Database\nBanking Grade" as postgres
   database "Redis\nDPoP JTI & Nonce\nCache Storage" as redis
   database "Kafka Topics\nEvent Streaming\nDomain Events" as kafka_topics

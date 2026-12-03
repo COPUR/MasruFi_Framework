@@ -1,11 +1,6 @@
 @startuml Enterprise Banking Security Architecture
 !theme aws-orange
 !include <C4/C4_Container>
-!include <awslib/AWSCommon>
-!include <awslib/SecurityIdentityCompliance/IAM>
-!include <awslib/SecurityIdentityCompliance/Cognito>
-!include <awslib/NetworkingContentDelivery/CloudFront>
-!include <awslib/NetworkingContentDelivery/APIGateway>
 
 title Enhanced Enterprise Banking System - Security Architecture\nFAPI-Compliant OAuth2.1 with Service Mesh and AI Integration
 

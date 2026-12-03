@@ -15,7 +15,7 @@ This section contains infrastructure diagrams, deployment configurations, and mo
 ## Deployment
 - [AWS EKS Deployment Complete](deployment/AWS_EKS_DEPLOYMENT_COMPLETE.md) - Production deployment guide
 - [Gitpod Deployment](deployment/GITPOD_DEPLOYMENT.md) - Development environment setup
-- [CI/CD Pipeline](deployment/generated-diagrams/CI/CD%20Pipeline%20-%20Enterprise%20Loan%20Management%20System_v1.0.0.svg) - Automated deployment workflow
+- [CI/CD Pipeline](../CI/CD%20Pipeline%20-%20Enterprise%20Loan%20Management%20System.svg) - Automated deployment workflow
 
 ## Monitoring
 - [System Status Report](monitoring/SYSTEM_STATUS_REPORT.md) - Current system status
