@@ -13,6 +13,11 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -118,6 +123,56 @@ class PaymentServiceTest {
                 ), false)
         );
         assertEquals("idem-conflict", ex.getIdempotencyKey());
+
+        assertThrows(IdempotencyConflictException.class,
+                () -> paymentService.processPayment(new ProcessPaymentCommand(
+                        "other-loan-id", "borrower-1", new Money(new BigDecimal("0.50"), "ETH"), "idem-conflict", FAPI_ID, "REF-3"
+                ), false));
+        assertThrows(IdempotencyConflictException.class,
+                () -> paymentService.processPayment(new ProcessPaymentCommand(
+                        loan.loanId(), "other-payer", new Money(new BigDecimal("0.50"), "ETH"), "idem-conflict", FAPI_ID, "REF-4"
+                ), false));
+    }
+
+    @Test
+    void shouldHandleConcurrentIdempotentReplaysAndNotPoisonKeyOnFailure() throws Exception {
+        assertThrows(LoanNotFoundException.class, () -> paymentService.processPayment(
+                new ProcessPaymentCommand("missing-loan", "borrower-1", new Money(new BigDecimal("0.25"), "ETH"),
+                        "idem-retry-after-fail", FAPI_ID, "REF-ERR"), false));
+
+        ProcessPaymentCommand validCommand = new ProcessPaymentCommand(
+                loan.loanId(), "borrower-1", new Money(new BigDecimal("0.25"), "ETH"),
+                "  idem-retry-after-fail  ", FAPI_ID, "REF-OK"
+        );
+
+        int threads = 4;
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Callable<PaymentReceipt> task = () -> {
+                ready.countDown();
+                start.await();
+                return paymentService.processPayment(validCommand, false);
+            };
+            List<Future<PaymentReceipt>> futures = List.of(
+                    executor.submit(task),
+                    executor.submit(task),
+                    executor.submit(task),
+                    executor.submit(task)
+            );
+            ready.await();
+            start.countDown();
+
+            PaymentReceipt first = futures.get(0).get();
+            for (Future<PaymentReceipt> future : futures) {
+                assertEquals(first, future.get());
+            }
+            assertEquals("idem-retry-after-fail", first.idempotencyKey());
+            assertEquals(1, paymentService.getPaymentHistory(loan.loanId(), "borrower-1", false, FAPI_ID).size());
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test
@@ -145,8 +200,14 @@ class PaymentServiceTest {
                 new ProcessPaymentCommand(loan.loanId(), "borrower-1", new Money(new BigDecimal("0.50"), "ETH"),
                         "", FAPI_ID, "REF"), false));
         assertThrows(PaymentValidationException.class, () -> paymentService.processPayment(
+                new ProcessPaymentCommand(loan.loanId(), "borrower-1", null,
+                        "idem-2b", FAPI_ID, "REF"), false));
+        assertThrows(PaymentValidationException.class, () -> paymentService.processPayment(
                 new ProcessPaymentCommand(loan.loanId(), "borrower-1", Money.ofZero("ETH"),
                         "idem-2", FAPI_ID, "REF"), false));
+        assertThrows(PaymentValidationException.class, () -> paymentService.processPayment(
+                new ProcessPaymentCommand(loan.loanId(), "borrower-1", new Money(new BigDecimal("-0.10"), "ETH"),
+                        "idem-2c", FAPI_ID, "REF"), false));
         assertThrows(PaymentValidationException.class, () -> paymentService.processPayment(
                 new ProcessPaymentCommand(loan.loanId(), "borrower-1", new Money(new BigDecimal("0.50"), "BTC"),
                         "idem-3", FAPI_ID, "REF"), false));

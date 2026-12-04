@@ -50,4 +50,21 @@ class MusharakahPartnershipTest {
             new MusharakahPartnership(partners, profitSharing);
         });
     }
+
+    @Test
+    void shouldRejectEmptyPartnersAndExposePartnershipDetails() {
+        MusharakahPartnership empty = new MusharakahPartnership();
+        assertNotNull(empty.getId());
+        assertThrows(IllegalArgumentException.class, () -> new MusharakahPartnership(Map.of(), Map.of()));
+        assertThrows(IllegalArgumentException.class, () -> new MusharakahPartnership(null, Map.of()));
+
+        Map<String, Money> partners = Map.of("cust-456", new Money(new BigDecimal("40000"), "USDC"), "bank-xyz", new Money(new BigDecimal("60000"), "USDC"));
+        Map<String, BigDecimal> profitSharing = Map.of("cust-456", new BigDecimal("0.5"), "bank-xyz", new BigDecimal("0.5"));
+        MusharakahPartnership partnership = new MusharakahPartnership(partners, profitSharing);
+
+        assertEquals(partners, partnership.getPartners());
+        assertEquals(profitSharing, partnership.getProfitSharingRatio());
+        assertEquals(new BigDecimal("0.4"), partnership.getLossSharingRatio().get("cust-456"));
+        assertEquals(new BigDecimal("0.6"), partnership.getLossSharingRatio().get("bank-xyz"));
+    }
 }

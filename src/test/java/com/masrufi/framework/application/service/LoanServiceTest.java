@@ -63,6 +63,8 @@ class LoanServiceTest {
         assertThrows(PaymentValidationException.class, () -> loanService.createLoan(
                 new CreateLoanCommand("lender-1", "borrower-1", null, principal, FUTURE_DATE, "Tuition", FAPI_ID)));
         assertThrows(PaymentValidationException.class, () -> loanService.createLoan(
+                new CreateLoanCommand("lender-1", "borrower-1", asset, null, FUTURE_DATE, "Tuition", FAPI_ID)));
+        assertThrows(PaymentValidationException.class, () -> loanService.createLoan(
                 new CreateLoanCommand("lender-1", "borrower-1", asset, Money.ofZero("USD"), FUTURE_DATE, "Tuition", FAPI_ID)));
         assertThrows(PaymentValidationException.class, () -> loanService.createLoan(
                 new CreateLoanCommand("lender-1", "borrower-1", asset, principal, null, "Tuition", FAPI_ID)));
@@ -70,6 +72,29 @@ class LoanServiceTest {
                 new CreateLoanCommand("lender-1", "borrower-1", asset, principal, LocalDate.of(2026, 12, 2), "Tuition", FAPI_ID)));
         assertThrows(PaymentValidationException.class, () -> loanService.createLoan(
                 new CreateLoanCommand("lender-1", "borrower-1", asset, principal, FUTURE_DATE, "", FAPI_ID)));
+        assertThrows(PaymentValidationException.class, () -> loanService.createLoan(
+                new CreateLoanCommand(null, "borrower-1", asset, principal, FUTURE_DATE, "Tuition", FAPI_ID)));
+        assertThrows(PaymentValidationException.class, () -> loanService.createLoan(
+                new CreateLoanCommand("lender-1", "borrower-1", asset, principal, FUTURE_DATE, "Tuition", null)));
+    }
+
+    @Test
+    void shouldAllowTodayRepaymentDateAndMaxLengthFapiHeaderWithTrimming() {
+        String maxHeader = "a".repeat(128);
+        LoanSummary summary = loanService.createLoan(new CreateLoanCommand(
+                "  lender-1  ",
+                "  borrower-1  ",
+                sampleAsset(),
+                new Money(new BigDecimal("250.00"), "USD"),
+                LocalDate.of(2026, 12, 3),
+                "  Emergency aid  ",
+                "  " + maxHeader + "  "
+        ));
+
+        assertEquals("lender-1", summary.lenderId());
+        assertEquals("borrower-1", summary.borrowerId());
+        assertEquals("Emergency aid", summary.purpose());
+        assertEquals(LocalDate.of(2026, 12, 3), summary.repaymentDate());
     }
 
     @Test
@@ -186,8 +211,16 @@ class LoanServiceTest {
                 created.loanId(), "borrower-1", new Money(new BigDecimal("100.00"), "EUR"), false, FAPI_ID));
         assertThrows(UnauthorizedLoanAccessException.class, () -> loanService.applyRepayment(
                 created.loanId(), "other-user", new Money(new BigDecimal("100.00"), "USD"), false, FAPI_ID));
+        assertThrows(UnauthorizedLoanAccessException.class, () -> loanService.applyRepayment(
+                created.loanId(), "lender-1", new Money(new BigDecimal("100.00"), "USD"), false, FAPI_ID));
         assertThrows(LoanNotFoundException.class, () -> loanService.applyRepayment(
                 "non-existent", "borrower-1", new Money(new BigDecimal("100.00"), "USD"), false, FAPI_ID));
+        assertThrows(PaymentValidationException.class, () -> loanService.applyRepayment(
+                created.loanId(), "borrower-1", new Money(new BigDecimal("-10.00"), "USD"), false, FAPI_ID));
+
+        PaymentAllocation privileged = loanService.applyRepayment(
+                created.loanId(), "officer-1", new Money(new BigDecimal("100.00"), "USD"), true, FAPI_ID);
+        assertEquals(new Money(new BigDecimal("100.00"), "USD"), privileged.principalApplied());
     }
 
     @Test
