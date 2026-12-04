@@ -52,6 +52,7 @@ public class QardHassanLoan {
         if (principalAmount == null || principalAmount.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("Principal amount must be positive.");
         }
+        this.id = UUID.randomUUID().toString();
         this.lenderId = lenderId;
         this.borrowerId = borrowerId;
         this.asset = asset;
