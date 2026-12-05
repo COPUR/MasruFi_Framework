@@ -1,0 +1,12 @@
+{
+  "name": "masrufi-msf-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:journey": "node murabaha-journey.mjs"
+  },
+  "dependencies": {
+    "@playwright/test": "1.52.0"
+  }
+}

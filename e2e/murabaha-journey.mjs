@@ -3,8 +3,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const playwrightPath = process.env.PLAYWRIGHT_MODULE_PATH
-  || "/Users/alicopur/grok-handover/deploy/daily-ev-news-agent/nodejs/node_modules/playwright/index.mjs";
+const playwrightPath = process.env.PLAYWRIGHT_MODULE_PATH || "playwright";
 const { chromium } = await import(playwrightPath);
 
 const baseUrl = (process.env.BASE_URL || "").replace(/\/$/, "");
@@ -23,7 +22,7 @@ fs.mkdirSync(artifactsDir, { recursive: true });
 
 const steps = [];
 function record(id, pass, detail) {
-  const row = { step: id, pass: Boolean(pass), detail: String(detail ?? "").slice(0, 300) };
+  const row = { step: id, pass: Boolean(pass), detail: String(detail ?? "").slice(0, 1200) };
   steps.push(row);
   console.log(JSON.stringify(row));
   return row.pass;
@@ -38,13 +37,28 @@ const browser = await chromium.launch(launchOptions);
 const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
 const page = await context.newPage();
 
+const consoleErrors = [];
+const pageErrors = [];
+page.on("console", (msg) => {
+  if (msg.type() === "error") {
+    consoleErrors.push(msg.text());
+  }
+});
+page.on("pageerror", (err) => {
+  pageErrors.push(err.message);
+});
+
 try {
   // 1. Entry redirect stays on same origin and loads operator console
   await page.goto(`${baseUrl}/`, { waitUntil: "networkidle", timeout: 20_000 });
   const landedOrigin = new URL(page.url()).origin;
   const expectedOrigin = new URL(baseUrl).origin;
   const sameOrigin = landedOrigin === expectedOrigin && page.url().includes("/dashboard");
-  await page.waitForSelector("#healthBadge", { timeout: 10_000 });
+  await page.waitForFunction(
+    () => /^Health:\s*(UP|DOWN)/i.test(document.getElementById("healthBadge")?.textContent || ""),
+    undefined,
+    { timeout: 10_000 }
+  );
   const healthText = await page.textContent("#healthBadge");
   record("J1_same_origin_dashboard", sameOrigin && /UP/i.test(healthText || ""), `url=${page.url()} health=${healthText}`);
 
@@ -68,7 +82,8 @@ try {
   await page.fill("#operatorPassword", creds.agent.password);
   await page.click("#signInBtn");
   await page.waitForFunction(
-    () => /authenticated/i.test(document.getElementById("sessionStatus")?.textContent || ""),
+    () => /^Authenticated as /.test(document.getElementById("sessionStatus")?.textContent || "")
+      && !document.getElementById("runAgentFlowBtn")?.disabled,
     undefined,
     { timeout: 10_000 }
   );
@@ -116,7 +131,20 @@ try {
   );
   await page.screenshot({ path: path.join(artifactsDir, "msf-murabaha-green.png"), fullPage: true });
 } catch (err) {
-  record("J_unexpected_error", false, err.message);
+  let authErr = "";
+  let journeyErr = "";
+  try {
+    authErr = (await page.textContent("#authError")) || "";
+    journeyErr = (await page.textContent("#journeyError")) || "";
+  } catch {}
+  const diag = [
+    err.message,
+    authErr ? `authError=${authErr}` : "",
+    journeyErr ? `journeyError=${journeyErr}` : "",
+    consoleErrors.length ? `consoleErrors=${consoleErrors.join(" | ")}` : "",
+    pageErrors.length ? `pageErrors=${pageErrors.join(" | ")}` : "",
+  ].filter(Boolean).join(" ; ");
+  record("J_unexpected_error", false, diag);
   try {
     await page.screenshot({ path: path.join(artifactsDir, "msf-murabaha-red.png"), fullPage: true });
   } catch {}

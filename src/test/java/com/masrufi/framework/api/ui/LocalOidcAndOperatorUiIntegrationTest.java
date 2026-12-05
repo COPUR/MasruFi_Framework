@@ -1,6 +1,8 @@
 package com.masrufi.framework.api.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -9,6 +11,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masrufi.framework.infrastructure.security.Fapi2SecurityProperties;
+import com.masrufi.framework.infrastructure.security.LocalOidcIssuerService;
+import com.masrufi.framework.infrastructure.security.LocalOidcProperties;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
@@ -17,8 +22,8 @@ import java.security.MessageDigest;
 import java.security.Signature;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
+import java.time.Clock;
 import java.time.Instant;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -128,6 +133,44 @@ class LocalOidcAndOperatorUiIntegrationTest {
                 .header("Idempotency-Key", "ui-it-mandate-1")
                 .content(mandateBody))
             .andExpect(status().isCreated());
+
+        // 6. Signer credentials issue ROLE_HUMAN_SIGNER token
+        String signerReq = mapper.writeValueAsString(Map.of(
+            "username", "human-signer-01",
+            "password", "test-signer-secret-pass",
+            "dpopJwk", dpopJwk
+        ));
+        MvcResult signerRes = mockMvc.perform(post("/oauth/token")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(signerReq))
+            .andExpect(status().isOk())
+            .andReturn();
+        assertTrue(signerRes.getResponse().getContentAsString().contains("ROLE_HUMAN_SIGNER"));
+
+        // 7. Non-loopback PUBLIC_BASE_URL must fail closed when local-issuer is requested
+        LocalOidcProperties prodLike = new LocalOidcProperties();
+        prodLike.setAuthMode("local-issuer");
+        prodLike.setPublicBaseUrl("https://api.masrufi.example");
+        assertThrows(
+            IllegalStateException.class,
+            () -> new LocalOidcIssuerService(prodLike, new Fapi2SecurityProperties(), mapper, Clock.systemUTC())
+        );
+
+        // 8. External authMode disables local issuer cleanly
+        LocalOidcProperties ext = new LocalOidcProperties();
+        ext.setAuthMode("external");
+        ext.setPublicBaseUrl("https://api.masrufi.example");
+        LocalOidcIssuerService disabled = new LocalOidcIssuerService(
+            ext,
+            new Fapi2SecurityProperties(),
+            mapper,
+            Clock.systemUTC()
+        );
+        assertFalse(disabled.isEnabled());
+        assertTrue(disabled.getTrustedPublicKeys().isEmpty());
+        mockMvc.perform(get("/dashboard"))
+            .andExpect(status().isFound())
+            .andExpect(header().string("Location", "/dashboard/"));
     }
 
     private static KeyPair generateEcKeyPair() throws Exception {

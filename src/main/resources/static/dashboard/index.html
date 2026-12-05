@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MasruFi Murabaha Operator Console</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #10b981;
+      --danger: #ef4444;
+    }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+    .container { max-width: 960px; margin: 0 auto; display: grid; gap: 16px; }
+    .header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    .badge { padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; background: #064e3b; color: #a7f3d0; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px; }
+    h1 { margin: 0; font-size: 22px; }
+    h2 { margin: 0 0 12px 0; font-size: 16px; color: #e2e8f0; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    input {
+      background: #0f172a; border: 1px solid var(--border); color: var(--text);
+      padding: 8px 12px; border-radius: 6px; font-size: 14px;
+    }
+    button {
+      background: var(--accent); color: #022c22; border: none; padding: 9px 16px;
+      border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 14px;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .error { color: var(--danger); font-size: 14px; margin-top: 8px; display: none; }
+    .muted { color: var(--muted); font-size: 13px; }
+    pre, ul { background: #0f172a; padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 13px; }
+    .kv { display: grid; grid-template-columns: 180px 1fr; gap: 6px; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <div class="header">
+      <h1>MasruFi Murabaha Operator Console</h1>
+      <span id="healthBadge" class="badge">Health: checking...</span>
+    </div>
+
+    <section class="card">
+      <h2>1. Agent Operator Sign-In (FAPI 2.0 + RFC 9449 DPoP)</h2>
+      <div class="row">
+        <input id="operatorUser" type="text" placeholder="Agent username" aria-label="Agent username" />
+        <input id="operatorPassword" type="password" placeholder="Agent password" aria-label="Agent password" />
+        <button id="signInBtn" type="button">Sign In</button>
+      </div>
+      <div id="sessionStatus" class="muted" style="margin-top:8px;">Not authenticated</div>
+      <div id="authError" class="error"></div>
+    </section>
+
+    <section class="card">
+      <h2>2. Murabaha P0 Financing Journey (MSF-J1)</h2>
+      <div class="row">
+        <button id="runAgentFlowBtn" type="button" disabled>Run Murabaha Agent Flow</button>
+      </div>
+      <div class="kv" style="margin-top:12px;">
+        <span class="muted">Mandate ID</span><strong id="mandateIdValue">-</strong>
+        <span class="muted">Case ID</span><strong id="caseIdValue">-</strong>
+        <span class="muted">Case Status</span><strong id="caseStatus">-</strong>
+        <span class="muted">Schedule Total</span><strong id="scheduleTotalValue">-</strong>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>3. Human Signer HITL Approval (Dual-Control)</h2>
+      <div class="row">
+        <input id="signerUser" type="text" placeholder="Human signer username" aria-label="Human signer username" />
+        <input id="signerPassword" type="password" placeholder="Human signer password" aria-label="Human signer password" />
+        <button id="signContractBtn" type="button" disabled>Human Signer Approve</button>
+        <button id="generateScheduleBtn" type="button" disabled>Generate 24-Month Schedule</button>
+      </div>
+      <div id="journeyError" class="error"></div>
+    </section>
+
+    <section class="card">
+      <h2>4. CloudEvents 1.0 Transactional Outbox</h2>
+      <ul id="outboxList"><li class="muted">No events loaded yet.</li></ul>
+    </section>
+  </main>
+  <script src="/dashboard/app.js"></script>
+</body>
+</html>

@@ -4,10 +4,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masrufi.framework.api.murabaha.MurabahaProblemDetails;
 import java.net.URI;
 import java.time.Clock;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -21,16 +23,23 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@EnableConfigurationProperties(Fapi2SecurityProperties.class)
+@EnableConfigurationProperties({Fapi2SecurityProperties.class, LocalOidcProperties.class})
 public class SecurityConfig {
 
     @Bean
     public Fapi2JwsVerifier fapi2JwsVerifier(
         ObjectMapper objectMapper,
         Fapi2SecurityProperties properties,
+        ObjectProvider<LocalOidcIssuerService> localIssuerProvider,
         @Autowired(required = false) Clock clock
     ) {
-        return new Fapi2JwsVerifier(objectMapper, properties, clock != null ? clock : Clock.systemUTC());
+        LocalOidcIssuerService localIssuer = localIssuerProvider != null ? localIssuerProvider.getIfAvailable() : null;
+        return new Fapi2JwsVerifier(
+            objectMapper,
+            properties,
+            clock != null ? clock : Clock.systemUTC(),
+            localIssuer != null ? localIssuer.getTrustedPublicKeys() : java.util.Map.of()
+        );
     }
 
     @Bean
@@ -44,6 +53,10 @@ public class SecurityConfig {
             .csrf(AbstractHttpConfigurer::disable)
             .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
+                .requestMatchers(HttpMethod.GET, "/", "/dashboard", "/dashboard/", "/dashboard/**").permitAll()
+                .requestMatchers(HttpMethod.HEAD, "/", "/dashboard", "/dashboard/", "/dashboard/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/.well-known/openid-configuration", "/jwks.json").permitAll()
+                .requestMatchers(HttpMethod.POST, "/oauth/token").permitAll()
                 .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                 .requestMatchers("/api/v1/msf/**", "/api/v1/ai/**", "/api/v1/loans", "/api/v1/loans/**")
                 .authenticated()
@@ -52,6 +65,7 @@ public class SecurityConfig {
             .exceptionHandling(eh -> eh
                 .authenticationEntryPoint((request, response, authException) -> {
                     response.setStatus(HttpStatus.UNAUTHORIZED.value());
+                    response.setHeader("WWW-Authenticate", "DPoP");
                     response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
                     objectMapper.writeValue(
                         response.getWriter(),

@@ -82,4 +82,8 @@ jacocoTestCoverageVerification {
     }
 }
 
+bootJar {
+    archiveFileName = 'masrufi-framework.jar'
+}
+
 check.dependsOn jacocoTestCoverageVerification
