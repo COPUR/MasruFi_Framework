@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.masrufi.framework.acceptance.ParameterTypes.MoneyAmount;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
@@ -19,7 +20,7 @@ import java.util.Objects;
 import org.opentest4j.TestAbortedException;
 
 /**
- * Shared acceptance step vocabulary backed by real Testcontainers and Kafka CloudEvents assertions.
+ * Shared v1.1 + legacy v1.0 acceptance step vocabulary backed by real Testcontainers and Kafka CloudEvents assertions.
  */
 public class CommonSteps {
 
@@ -29,8 +30,9 @@ public class CommonSteps {
         this.state = Objects.requireNonNull(state);
     }
 
-    @Given("the {string} acceptance stack is running in Testcontainers")
-    public void theAcceptanceStackIsRunningInTestcontainers(String family) throws Exception {
+    @Given("the {string} acceptance stack is running")
+    @Given("^the \"([^\"]*)\" acceptance stack is running in Testcontainers$")
+    public void theAcceptanceStackIsRunning(String family) throws Exception {
         assertEquals("MSF", family);
         MsfTestcontainersEnvironment.ensureStarted();
         HttpResponse<String> health = HttpClient.newHttpClient().send(
@@ -41,7 +43,23 @@ public class CommonSteps {
         assertTrue(health.body().contains("\"UP\""), "Expected UP health response, got: " + health.body());
     }
 
-    @Then("the response status is {int}")
+    @Then("the request is {outcome}")
+    public void theRequestOutcomeIs(String outcome) {
+        int actual = state.getLastResponse().statusCode();
+        String body = state.getLastResponse().body();
+        switch (outcome) {
+            case "accepted" -> assertTrue(actual == 200 || actual == 201 || actual == 202,
+                "Expected 2xx accepted but got " + actual + ": " + body);
+            case "unauthenticated" -> assertEquals(401, actual, "Expected 401: " + body);
+            case "declined" -> assertEquals(402, actual, "Expected 402: " + body);
+            case "forbidden" -> assertEquals(403, actual, "Expected 403: " + body);
+            case "rejected as a conflict" -> assertEquals(409, actual, "Expected 409: " + body);
+            case "rejected" -> assertEquals(422, actual, "Expected 422: " + body);
+            default -> throw new AssertionError("Unsupported outcome: " + outcome);
+        }
+    }
+
+    @Then("^the response status is (-?\\d+)$")
     public void theResponseStatusIs(int expectedStatus) {
         assertEquals(
             expectedStatus,
@@ -57,8 +75,9 @@ public class CommonSteps {
         assertEquals(expectedType, state.getLastResponseJson().path("type").asText());
     }
 
-    @Then("events {string} are published in order")
-    public void eventsArePublishedInOrder(String csvEventTypes) {
+    @Then("events {string} are emitted in that order")
+    @Then("^events \"([^\"]*)\" are published in order$")
+    public void eventsAreEmittedInOrder(String csvEventTypes) {
         List<String> expectedTypes = Arrays.stream(csvEventTypes.split(","))
             .map(String::trim)
             .filter(s -> !s.isEmpty())
@@ -90,8 +109,33 @@ public class CommonSteps {
         );
     }
 
-    @Then("no event {string} is published")
-    public void noEventIsPublished(String eventType) {
+    @Then("{presence} event {string} is emitted")
+    public void presenceEventIsEmitted(String presence, String eventType) {
+        if ("an".equals(presence)) {
+            anEventIsEmitted(eventType);
+        } else {
+            noEventIsEmitted(eventType);
+        }
+    }
+
+    @Then("^an event \"([^\"]*)\" is published with CloudEvents headers$")
+    public void anEventIsEmitted(String eventType) {
+        String caseId = state.getCurrentCaseId();
+        String expectedMandateId = state.resolveMandateId(state.getCurrentMandateAlias());
+        List<MsfScenarioState.CapturedKafkaEvent> events = state.pollKafkaEventsForCase(
+            caseId,
+            matched -> matched.stream().anyMatch(e -> eventType.equals(e.ceType())),
+            Duration.ofSeconds(5)
+        );
+        MsfScenarioState.CapturedKafkaEvent match = events.stream()
+            .filter(e -> eventType.equals(e.ceType()))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("Expected Kafka event " + eventType + " for case " + caseId));
+        MsfScenarioState.assertCloudEventsHeaders(match, expectedMandateId);
+    }
+
+    @Then("^no event \"([^\"]*)\" is published$")
+    public void noEventIsEmitted(String eventType) {
         String caseId = state.getCurrentCaseId();
         List<MsfScenarioState.CapturedKafkaEvent> events = state.eventsForCase(caseId);
         boolean foundInKafka = events.stream().anyMatch(e -> eventType.equals(e.ceType()));
@@ -108,24 +152,9 @@ public class CommonSteps {
         }
     }
 
-    @Then("an event {string} is published with CloudEvents headers")
-    public void anEventIsPublishedWithCloudEventsHeaders(String eventType) {
-        String caseId = state.getCurrentCaseId();
-        String expectedMandateId = state.resolveMandateId(state.getCurrentMandateAlias());
-        List<MsfScenarioState.CapturedKafkaEvent> events = state.pollKafkaEventsForCase(
-            caseId,
-            matched -> matched.stream().anyMatch(e -> eventType.equals(e.ceType())),
-            Duration.ofSeconds(5)
-        );
-        MsfScenarioState.CapturedKafkaEvent match = events.stream()
-            .filter(e -> eventType.equals(e.ceType()))
-            .findFirst()
-            .orElseThrow(() -> new AssertionError("Expected Kafka event " + eventType + " for case " + caseId));
-        MsfScenarioState.assertCloudEventsHeaders(match, expectedMandateId);
-    }
-
-    @Then("exactly one event {string} is published for key {string}")
-    public void exactlyOneEventIsPublishedForKey(String eventType, String key) {
+    @Then("exactly one event {string} is emitted for {string}")
+    @Then("^exactly one event \"([^\"]*)\" is published for key \"([^\"]*)\"$")
+    public void exactlyOneEventIsEmittedForKey(String eventType, String key) {
         String resolvedKey = state.resolveCaseId(key);
         List<MsfScenarioState.CapturedKafkaEvent> matches = state.eventsForCase(resolvedKey).stream()
             .filter(e -> eventType.equals(e.ceType()))
@@ -134,8 +163,9 @@ public class CommonSteps {
         MsfScenarioState.assertCloudEventsHeaders(matches.get(0), null);
     }
 
-    @Then("the event {string} carries {string} = {string}")
-    public void theEventCarries(String eventType, String field, String value) {
+    @Then("the emitted event {string} has {string} set to {string}")
+    @Then("^the event \"([^\"]*)\" carries \"([^\"]*)\" = \"([^\"]*)\"$")
+    public void theEmittedEventHasField(String eventType, String field, String value) {
         String caseId = state.getCurrentCaseId();
         MsfScenarioState.CapturedKafkaEvent match = state.eventsForCase(caseId).stream()
             .filter(e -> eventType.equals(e.ceType()))
@@ -144,7 +174,12 @@ public class CommonSteps {
         assertTrue(match.payloadJson().contains(value), "Expected " + field + "=" + value + " in " + match.payloadJson());
     }
 
-    @When("the same request is replayed with idempotency key {string}")
+    @When("the same request is retried")
+    public void theSameRequestIsRetried() {
+        theSameRequestIsReplayedWithIdempotencyKey("MUR-1");
+    }
+
+    @When("^the same request is replayed with idempotency key \"([^\"]*)\"$")
     public void theSameRequestIsReplayedWithIdempotencyKey(String idempotencyKey) {
         String scopedKey = state.getLastRequestIdempotencyKey() != null
             ? state.getLastRequestIdempotencyKey()
@@ -159,8 +194,9 @@ public class CommonSteps {
         assertEquals(201, replayResp.statusCode(), replayResp.body());
     }
 
-    @Then("the replay returns the original result without a second side effect")
-    public void theReplayReturnsTheOriginalResultWithoutASecondSideEffect() {
+    @Then("the retry returns the original outcome without a second side effect")
+    @Then("^the replay returns the original result without a second side effect$")
+    public void theRetryReturnsOriginalOutcomeWithoutSecondSideEffect() {
         String replayedCaseId = state.getLastResponseJson().path("caseId").asText();
         assertEquals(state.getCurrentCaseId(), replayedCaseId);
         List<MsfScenarioState.CapturedKafkaEvent> requestedEvents = state.pollKafkaEventsForCase(
@@ -173,18 +209,23 @@ public class CommonSteps {
         assertEquals(1, requestedEvents.size(), "Expected exactly 1 requested event after idempotent replay");
     }
 
-    @Given("customer {string} failed KYC")
-    public void customerFailedKyc(String customerId) {
+    @Given("{role} {string} has failed KYC")
+    public void roleHasFailedKyc(String roleName, String customerId) {
         throw new TestAbortedException("Common KYC step not applicable to MSF feature scope: " + customerId);
     }
 
-    @Then("wallet {string} has a balance of {string} {word}")
-    public void walletHasBalance(String walletId, String amount, String currency) {
+    @Given("^customer \"([^\"]*)\" failed KYC$")
+    public void legacyCustomerFailedKyc(String customerId) {
+        throw new TestAbortedException("Common KYC step not applicable to MSF feature scope: " + customerId);
+    }
+
+    @Then("wallet {string} has a balance of {money}")
+    public void walletHasBalanceMoney(String walletId, MoneyAmount amount) {
         throw new TestAbortedException("Wallet step not applicable to MSF feature scope: " + walletId);
     }
 
-    @Given("wallet {string} is in state {string}")
-    public void walletIsInState(String walletId, String walletState) {
+    @Then("^wallet \"([^\"]*)\" has a balance of \"([^\"]*)\" (AED|TRY)$")
+    public void legacyWalletHasBalance(String walletId, String amount, String currency) {
         throw new TestAbortedException("Wallet step not applicable to MSF feature scope: " + walletId);
     }
 }

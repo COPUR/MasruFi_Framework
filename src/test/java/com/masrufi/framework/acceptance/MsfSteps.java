@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.masrufi.framework.acceptance.ParameterTypes.MoneyAmount;
 import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleCatalog;
 import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleSet;
 import io.cucumber.java.After;
@@ -16,13 +17,14 @@ import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import org.opentest4j.TestAbortedException;
 
 /**
- * MSF-J1 Murabaha acceptance step definitions exercising real FAPI2 endpoints,
- * PostgreSQL/Redis/Kafka Testcontainers, and CloudEvents headers.
+ * MSF-J1 Murabaha acceptance step definitions (v1.1 + v1.0 aliases) exercising real FAPI 2.0 JWS/DPoP
+ * endpoints, PostgreSQL/Flyway/Redis/Kafka Testcontainers, and CloudEvents headers.
  */
 public class MsfSteps {
 
@@ -37,10 +39,18 @@ public class MsfSteps {
     @Before
     public void beforeScenario(Scenario scenario) {
         state.reset(scenario.getName());
-        if (scenario.getSourceTagNames().contains("@gap")
+        Collection<String> tags = scenario.getSourceTagNames();
+        if (tags.contains("@gap")
             || scenario.getName().contains("Mandate revoked mid-journey cancels the case")) {
             throw new TestAbortedException(
-                "Deferred @gap scenario (cancellation/repayment endpoints are out of scope for MSF-18)"
+                "Deferred @gap scenario (cancellation/repayment/kill-switch endpoints out of scope for MSF-18)"
+            );
+        }
+        boolean hasAdmTag = tags.stream().anyMatch(t -> t.startsWith("@adm-"));
+        boolean isActiveAdmG = tags.contains("@adm-g") && tags.contains("@mvp-v0.1");
+        if (hasAdmTag && !isActiveAdmG) {
+            throw new TestAbortedException(
+                "Deferred ADM phase under Wave 1 v0.1 freeze (only @adm-g @mvp-v0.1 active)"
             );
         }
     }
@@ -50,7 +60,26 @@ public class MsfSteps {
         state.close();
     }
 
-    @Given("the Sharia board rule catalogue version {string} is {string}")
+    @Given("{entity} {string} is in state {string}")
+    public void entityIsInState(String entityType, String identifier, String targetState) {
+        if ("Sharia rule catalogue".equals(entityType)) {
+            theShariaBoardRuleCatalogueVersionIs(identifier, targetState);
+            return;
+        }
+        if ("mandate".equals(entityType)) {
+            if ("active".equalsIgnoreCase(targetState)) {
+                theMandateIsActive(identifier);
+            } else if ("revoked".equalsIgnoreCase(targetState)) {
+                theMandateIsRevoked(identifier);
+            } else {
+                throw new AssertionError("Unsupported mandate state: " + targetState);
+            }
+            return;
+        }
+        throw new TestAbortedException("Entity state step not applicable to MSF: " + entityType);
+    }
+
+    @Given("^the Sharia board rule catalogue version \"([^\"]*)\" is \"([^\"]*)\"$")
     public void theShariaBoardRuleCatalogueVersionIs(String version, String expectedStatus) {
         String resolvedVersion = MurabahaCaseBuilder.resolveRuleVersion(version, expectedStatus);
         if ("APPROVED".equalsIgnoreCase(expectedStatus)) {
@@ -61,9 +90,17 @@ public class MsfSteps {
         state.setActiveRuleVersion(resolvedVersion);
     }
 
-    @Given(
-        "a family mandate {string} for agent {string} with per-transaction cap {string} {word} and daily cap {string} {word}"
-    )
+    @Given("mandate {string} lets agent {string} spend up to {money} per transaction and {money} per day")
+    public void mandateLetsAgentSpendUpTo(
+        String mandateAlias,
+        String agentId,
+        MoneyAmount perTx,
+        MoneyAmount daily
+    ) {
+        aFamilyMandateWithCaps(mandateAlias, agentId, perTx.amount(), perTx.currency(), daily.amount(), daily.currency());
+    }
+
+    @Given("^a family mandate \"([^\"]*)\" for agent \"([^\"]*)\" with per-transaction cap \"([^\"]*)\" (AED|TRY) and daily cap \"([^\"]*)\" (AED|TRY)$")
     public void aFamilyMandateWithCaps(
         String mandateAlias,
         String agentId,
@@ -94,9 +131,17 @@ public class MsfSteps {
         state.setLastAgentId(agentId);
     }
 
-    @When(
-        "the agent requests murabaha financing for asset {string} costing {string} {word} under mandate {string}"
-    )
+    @When("the agent {requests} murabaha financing for a {string} costing {money} under mandate {string}")
+    public void theAgentRequestsMurabahaFinancingV11(
+        String verb,
+        String assetName,
+        MoneyAmount cost,
+        String mandateAlias
+    ) {
+        theAgentRequestsMurabahaFinancing(assetName, cost.amount(), cost.currency(), mandateAlias);
+    }
+
+    @When("^the agent requests murabaha financing for asset \"([^\"]*)\" costing \"([^\"]*)\" (AED|TRY) under mandate \"([^\"]*)\"$")
     public void theAgentRequestsMurabahaFinancing(
         String assetName,
         String costAmount,
@@ -138,7 +183,8 @@ public class MsfSteps {
         }
     }
 
-    @When("the request passes Sharia screening")
+    @Given("the request has passed Sharia screening")
+    @When("^the request passes Sharia screening$")
     public void theRequestPassesShariaScreening() {
         String mandateId = state.resolveMandateId(state.getCurrentMandateAlias());
         String body = MurabahaCaseBuilder.aMurabahaCase().mandateId(mandateId).buildScreenRequestJson();
@@ -153,7 +199,12 @@ public class MsfSteps {
         assertEquals("SHARIA_APPROVED", state.getLastResponseJson().path("status").asText());
     }
 
-    @When("a murabaha contract with markup {string} {word} is prepared")
+    @Given("a murabaha contract with a markup of {money} {isPrepared}")
+    public void aMurabahaContractWithMarkupIsPreparedV11(MoneyAmount markup, String verb) {
+        aMurabahaContractWithMarkupIsPrepared(markup.amount(), markup.currency());
+    }
+
+    @When("^a murabaha contract with markup \"([^\"]*)\" (AED|TRY) is prepared$")
     public void aMurabahaContractWithMarkupIsPrepared(String markupAmount, String currency) {
         String mandateId = state.resolveMandateId(state.getCurrentMandateAlias());
         String body = MurabahaCaseBuilder.aMurabahaCase().mandateId(mandateId).buildContractRequestJson();
@@ -173,7 +224,12 @@ public class MsfSteps {
         assertEquals(currency, state.getLastResponseJson().path("currency").asText());
     }
 
-    @When("a human signer signs the contract")
+    @Given("a human signer {signs} the contract")
+    public void aHumanSignerSignsTheContractV11(String verb) {
+        aHumanSignerSignsTheContract();
+    }
+
+    @When("^a human signer signs the contract$")
     public void aHumanSignerSignsTheContract() {
         String body = MurabahaCaseBuilder.aMurabahaCase().buildHumanSignRequestJson(true);
         HttpResponse<String> resp = state.post(
@@ -204,7 +260,12 @@ public class MsfSteps {
         assertEquals(months, state.getLastResponseJson().path("installments").size());
     }
 
-    @Then("the schedule instalments sum to {string} {word}")
+    @Then("the schedule instalments sum to {money}")
+    public void theScheduleInstalmentsSumToV11(MoneyAmount expectedTotal) {
+        theScheduleInstalmentsSumTo(expectedTotal.amount(), expectedTotal.currency());
+    }
+
+    @Then("^the schedule instalments sum to \"([^\"]*)\" (AED|TRY)$")
     public void theScheduleInstalmentsSumTo(String expectedTotal, String currency) {
         JsonNode installments = state.getLastResponseJson().path("installments");
         assertTrue(installments.isArray() && !installments.isEmpty(), "Expected generated installments");
@@ -216,7 +277,12 @@ public class MsfSteps {
         assertEquals(MurabahaCaseBuilder.toMinor(expectedTotal), sumMinor);
     }
 
-    @Given("a murabaha contract is prepared for case {string}")
+    @Given("a murabaha contract {isPrepared} for case {string}")
+    public void aMurabahaContractIsPreparedForCaseV11(String verb, String caseAlias) {
+        aMurabahaContractIsPreparedForCase(caseAlias);
+    }
+
+    @Given("^a murabaha contract is prepared for case \"([^\"]*)\"$")
     public void aMurabahaContractIsPreparedForCase(String caseAlias) {
         String mandateAlias = state.getCurrentMandateAlias();
         if (mandateAlias == null) {
@@ -306,7 +372,7 @@ public class MsfSteps {
             && e.payloadJson().contains("DENIED")));
     }
 
-    @Given("the mandate {string} is active")
+    @Given("^the mandate \"([^\"]*)\" is active$")
     public void theMandateIsActive(String mandateAlias) {
         String mandateId = state.resolveMandateId(mandateAlias);
         HttpResponse<String> resp = state.get(
@@ -318,7 +384,7 @@ public class MsfSteps {
         assertFalse(state.getLastResponseJson().path("revoked").asBoolean());
     }
 
-    @Given("the mandate {string} is revoked")
+    @Given("^the mandate \"([^\"]*)\" is revoked$")
     public void theMandateIsRevoked(String mandateAlias) {
         String mandateId = state.resolveMandateId(mandateAlias);
         HttpResponse<String> resp = state.post(
@@ -332,12 +398,21 @@ public class MsfSteps {
         assertTrue(state.getLastResponseJson().path("revoked").asBoolean());
     }
 
-    @When("the mandate {string} is revoked before signature")
+    @When("mandate {string} is revoked before signature")
+    @When("^the mandate \"([^\"]*)\" is revoked before signature$")
     public void theMandateIsRevokedBeforeSignature(String mandateAlias) {
         throw new TestAbortedException("GAP: mid-journey case cancellation not yet implemented for " + mandateAlias);
     }
 
-    @Then("case {string} has status {string}")
+    @Then("{entity} {string} has status {string}")
+    public void entityHasStatus(String entityType, String alias, String expectedStatus) {
+        if ("case".equals(entityType)) {
+            caseHasStatus(alias, expectedStatus);
+            return;
+        }
+        throw new TestAbortedException("Entity status step not applicable: " + entityType);
+    }
+
     public void caseHasStatus(String caseAlias, String expectedStatus) {
         String caseId = state.resolveCaseId(caseAlias);
         HttpResponse<String> resp = state.get(
@@ -349,27 +424,44 @@ public class MsfSteps {
         assertEquals(expectedStatus, state.getLastResponseJson().path("status").asText());
     }
 
-    @Given("a signed murabaha {string} with {int} instalments of {string} {word}")
+    @Given("murabaha case {string} has been signed with {int} instalments of {money}")
+    public void murabahaCaseSignedWithInstalmentsV11(String caseAlias, int count, MoneyAmount amount) {
+        aSignedMurabahaWithInstalments(caseAlias, count, amount.amount(), amount.currency());
+    }
+
+    @Given("^a signed murabaha \"([^\"]*)\" with (\\d+) instalments of \"([^\"]*)\" (AED|TRY)$")
     public void aSignedMurabahaWithInstalments(String caseAlias, int count, String amount, String currency) {
         throw new TestAbortedException("GAP: repayment feature deferred for " + caseAlias);
     }
 
-    @Given("instalment {int} of {string} is {int} days late")
+    @Given("instalment {int} of case {string} is {int} days late")
+    @Given("^instalment (\\d+) of \"([^\"]*)\" is (\\d+) days late$")
     public void instalmentIsDaysLate(int installmentNumber, String caseAlias, int daysLate) {
         throw new TestAbortedException("GAP: repayment feature deferred for " + caseAlias);
     }
 
-    @When("the customer pays instalment {int} of {string}")
+    @When("the customer {pays} instalment {int} of case {string}")
+    public void theCustomerPaysInstalmentV11(String verb, int installmentNumber, String caseAlias) {
+        theCustomerPaysInstalment(installmentNumber, caseAlias);
+    }
+
+    @When("^the customer pays instalment (\\d+) of \"([^\"]*)\"$")
     public void theCustomerPaysInstalment(int installmentNumber, String caseAlias) {
         throw new TestAbortedException("GAP: repayment feature deferred for " + caseAlias);
     }
 
-    @Then("the amount due for instalment {int} is {string} {word}")
+    @Then("the amount due for instalment {int} is {money}")
+    public void theAmountDueForInstalmentIsV11(int installmentNumber, MoneyAmount amount) {
+        theAmountDueForInstalmentIs(installmentNumber, amount.amount(), amount.currency());
+    }
+
+    @Then("^the amount due for instalment (\\d+) is \"([^\"]*)\" (AED|TRY)$")
     public void theAmountDueForInstalmentIs(int installmentNumber, String amount, String currency) {
         throw new TestAbortedException("GAP: repayment feature deferred");
     }
 
-    @Then("any late charge is recorded as a charity donation, not income")
+    @Then("any late charge is recorded as a charity donation, not as income")
+    @Then("^any late charge is recorded as a charity donation, not income$")
     public void anyLateChargeIsRecordedAsACharityDonationNotIncome() {
         throw new TestAbortedException("GAP: repayment feature deferred");
     }

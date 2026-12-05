@@ -69,6 +69,7 @@ jobs:
           python3 tools/score.py \
             --features src/test/resources/features \
             --gates gates.json \
+            --by-phase \
             --md build/reports/acceptance/score.md \
             --json build/reports/acceptance/score.json \
             target/cucumber.json
