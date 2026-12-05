@@ -8,6 +8,7 @@ import com.masrufi.framework.api.loan.LoanDtos.LoanSummaryResponse;
 import com.masrufi.framework.api.loan.LoanDtos.MoneyDto;
 import com.masrufi.framework.api.loan.LoanDtos.PaymentAllocationDto;
 import com.masrufi.framework.api.loan.LoanDtos.ProcessLoanPaymentRequest;
+import com.masrufi.framework.application.audit.AuditService;
 import com.masrufi.framework.application.murabaha.IdempotencyRepositoryPort;
 import com.masrufi.framework.application.murabaha.IdempotencyStore;
 import com.masrufi.framework.application.murabaha.MurabahaJourneyService;
@@ -55,6 +56,7 @@ public class LoanOrchestrationService {
 
     private final LoanService loanService;
     private final OutboxPublishPort outboxPublisher;
+    private final AuditService auditService;
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final IdempotencyStore idempotencyStore;
@@ -64,6 +66,7 @@ public class LoanOrchestrationService {
         LoanService loanService,
         IdempotencyRepositoryPort idempotencyRepository,
         OutboxPublishPort outboxPublisher,
+        AuditService auditService,
         ObjectMapper objectMapper,
         ObjectProvider<Clock> clockProvider
     ) {
@@ -71,6 +74,7 @@ public class LoanOrchestrationService {
             loanService,
             idempotencyRepository,
             outboxPublisher,
+            auditService,
             objectMapper,
             clockProvider.getIfAvailable(Clock::systemUTC)
         );
@@ -83,8 +87,27 @@ public class LoanOrchestrationService {
         ObjectMapper objectMapper,
         Clock clock
     ) {
+        this(
+            loanService,
+            idempotencyRepository,
+            outboxPublisher,
+            AuditService.inMemoryBacked(outboxPublisher, objectMapper, clock),
+            objectMapper,
+            clock
+        );
+    }
+
+    public LoanOrchestrationService(
+        LoanService loanService,
+        IdempotencyRepositoryPort idempotencyRepository,
+        OutboxPublishPort outboxPublisher,
+        AuditService auditService,
+        ObjectMapper objectMapper,
+        Clock clock
+    ) {
         this.loanService = Objects.requireNonNull(loanService, "loanService must not be null");
         this.outboxPublisher = Objects.requireNonNull(outboxPublisher, "outboxPublisher must not be null");
+        this.auditService = Objects.requireNonNull(auditService, "auditService must not be null");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.idempotencyStore = new IdempotencyStore(
@@ -185,19 +208,30 @@ public class LoanOrchestrationService {
         String traceparent
     ) {
         String validTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
-        LoanSummary summary = loanService.getLoan(loanId, principalId, privilegedRole, fapiInteractionId);
-        LoanSummaryResponse response = LoanSummaryResponse.from(summary);
-        emitAuditEvent(
-            "LOAN_ACCESSED",
-            response.loanId(),
-            principalId,
-            fapiInteractionId,
-            fapiAuthDate,
-            customerIpAddress,
-            validTraceparent,
-            clock.instant()
-        );
-        return response;
+        try {
+            LoanSummary summary = loanService.getLoan(loanId, principalId, privilegedRole, fapiInteractionId);
+            LoanSummaryResponse response = LoanSummaryResponse.from(summary);
+            auditService.logDataAccess(
+                "LOAN_ACCESSED",
+                response.loanId(),
+                principalId,
+                customerIpAddress,
+                fapiInteractionId,
+                validTraceparent
+            );
+            return response;
+        } catch (UnauthorizedLoanAccessException ex) {
+            auditService.logSecurityViolation(
+                "LOAN_ACCESS_DENIED",
+                "Unauthorized loan access on " + loanId + ": " + ex.getMessage(),
+                principalId,
+                customerIpAddress,
+                fapiInteractionId,
+                null,
+                validTraceparent
+            );
+            throw ex;
+        }
     }
 
     @Transactional
@@ -211,24 +245,36 @@ public class LoanOrchestrationService {
         String traceparent
     ) {
         String validTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
-        List<LoanSummaryResponse> loans = loanService.getLoansByBorrower(
-            borrowerId,
-            principalId,
-            privilegedRole,
-            fapiInteractionId
-        ).stream().map(LoanSummaryResponse::from).toList();
+        String trimmedBorrowerId = borrowerId == null ? "unknown" : borrowerId.trim();
+        try {
+            List<LoanSummaryResponse> loans = loanService.getLoansByBorrower(
+                borrowerId,
+                principalId,
+                privilegedRole,
+                fapiInteractionId
+            ).stream().map(LoanSummaryResponse::from).toList();
 
-        emitAuditEvent(
-            "BORROWER_LOANS_LISTED",
-            borrowerId.trim(),
-            principalId,
-            fapiInteractionId,
-            fapiAuthDate,
-            customerIpAddress,
-            validTraceparent,
-            clock.instant()
-        );
-        return loans;
+            auditService.logDataAccess(
+                "BORROWER_LOANS_LISTED",
+                trimmedBorrowerId,
+                principalId,
+                customerIpAddress,
+                fapiInteractionId,
+                validTraceparent
+            );
+            return loans;
+        } catch (UnauthorizedLoanAccessException ex) {
+            auditService.logSecurityViolation(
+                "LOAN_ACCESS_DENIED",
+                "Unauthorized borrower loan list on " + trimmedBorrowerId + ": " + ex.getMessage(),
+                principalId,
+                customerIpAddress,
+                fapiInteractionId,
+                null,
+                validTraceparent
+            );
+            throw ex;
+        }
     }
 
     @Transactional(noRollbackFor = UnauthorizedLoanAccessException.class)
@@ -359,16 +405,27 @@ public class LoanOrchestrationService {
         String traceparent,
         Instant occurredAt
     ) {
-        Map<String, Object> auditPayload = new LinkedHashMap<>();
-        auditPayload.put("eventId", "aud-" + UUID.randomUUID());
-        auditPayload.put("entityId", subjectEntityId);
-        auditPayload.put("actorId", principalId);
-        auditPayload.put("action", action);
-        auditPayload.put("fapiInteractionId", fapiInteractionId);
-        auditPayload.put("fapiAuthDatePresent", fapiAuthDate != null && !fapiAuthDate.isBlank());
-        auditPayload.put("customerIpPresent", customerIpAddress != null && !customerIpAddress.isBlank());
-        auditPayload.put("occurredAt", occurredAt.toString());
-        publishOutbox(EVENT_LOAN_AUDIT, subjectEntityId, traceparent, occurredAt, auditPayload);
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("fapiAuthDatePresent", fapiAuthDate != null && !fapiAuthDate.isBlank());
+        extra.put("customerIpPresent", customerIpAddress != null && !customerIpAddress.isBlank());
+        String outcome = "LOAN_REPAYMENT_DENIED".equals(action)
+            ? AuditService.OUTCOME_DENIED
+            : AuditService.OUTCOME_ALLOWED;
+        auditService.recordUnifiedAudit(
+            EVENT_LOAN_AUDIT,
+            EVENT_SOURCE,
+            LOAN_GATEWAY_MANDATE_REF,
+            action,
+            subjectEntityId,
+            principalId,
+            customerIpAddress,
+            fapiInteractionId,
+            null,
+            traceparent,
+            outcome,
+            "Loan operation: " + action,
+            extra
+        );
     }
 
     private void publishOutbox(

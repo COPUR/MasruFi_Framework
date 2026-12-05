@@ -71,6 +71,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/AnalysisIdPath"
         - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/FapiCustomerIpAddress"
         - $ref: "#/components/parameters/Traceparent"
       responses:
         "200":

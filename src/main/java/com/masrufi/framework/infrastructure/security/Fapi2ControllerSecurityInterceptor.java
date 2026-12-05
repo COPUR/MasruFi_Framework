@@ -2,6 +2,7 @@ package com.masrufi.framework.infrastructure.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masrufi.framework.api.murabaha.MurabahaProblemDetails;
+import com.masrufi.framework.application.audit.AuditService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -11,6 +12,8 @@ import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -30,9 +33,23 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
     private static final String PROBLEM_BASE = "https://problems.masrufi.example/msf/";
 
     private final ObjectMapper objectMapper;
+    private final AuditService auditService;
 
     public Fapi2ControllerSecurityInterceptor(ObjectMapper objectMapper) {
+        this(objectMapper, (AuditService) null);
+    }
+
+    @Autowired
+    public Fapi2ControllerSecurityInterceptor(
+        ObjectMapper objectMapper,
+        ObjectProvider<AuditService> auditServiceProvider
+    ) {
+        this(objectMapper, auditServiceProvider != null ? auditServiceProvider.getIfAvailable() : null);
+    }
+
+    public Fapi2ControllerSecurityInterceptor(ObjectMapper objectMapper, AuditService auditService) {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
+        this.auditService = auditService;
     }
 
     @Override
@@ -62,6 +79,12 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
                     request.getRequestURI(),
                     sanitizeForLog(fapiId)
                 );
+                recordViolation(
+                    request,
+                    "INVALID_DPOP_PROOF",
+                    "DPoP-bound authentication and DPoP proof header are required",
+                    fapiId
+                );
                 writeProblem(
                     response,
                     HttpStatus.UNAUTHORIZED,
@@ -82,6 +105,12 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
                     request.getRequestURI(),
                     sanitizeForLog(fapiId)
                 );
+                recordViolation(
+                    request,
+                    "INVALID_FAPI_INTERACTION_ID",
+                    "X-FAPI-Interaction-ID header must be a valid UUID",
+                    fapiId
+                );
                 writeProblem(
                     response,
                     HttpStatus.BAD_REQUEST,
@@ -95,6 +124,12 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
             }
             String authDate = request.getHeader("X-FAPI-Auth-Date");
             if (authDate != null && (authDate.isBlank() || authDate.length() > 64 || containsIsoControl(authDate))) {
+                recordViolation(
+                    request,
+                    "INVALID_FAPI_AUTH_DATE",
+                    "X-FAPI-Auth-Date header failed validation",
+                    fapiId
+                );
                 writeProblem(
                     response,
                     HttpStatus.BAD_REQUEST,
@@ -109,6 +144,12 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
             String customerIp = request.getHeader("X-FAPI-Customer-IP-Address");
             if (customerIp != null
                 && (customerIp.isBlank() || customerIp.length() > 64 || containsIsoControl(customerIp))) {
+                recordViolation(
+                    request,
+                    "INVALID_FAPI_CUSTOMER_IP",
+                    "X-FAPI-Customer-IP-Address header failed validation",
+                    fapiId
+                );
                 writeProblem(
                     response,
                     HttpStatus.BAD_REQUEST,
@@ -124,6 +165,30 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
         }
 
         return true;
+    }
+
+    private void recordViolation(
+        HttpServletRequest request,
+        String violationType,
+        String detail,
+        String fapiId
+    ) {
+        if (auditService == null) {
+            return;
+        }
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        String actor = (auth != null && auth.getName() != null && !auth.getName().isBlank())
+            ? auth.getName()
+            : "anonymous";
+        auditService.logSecurityViolation(
+            violationType,
+            detail + " path=" + request.getRequestURI(),
+            actor,
+            request.getHeader("X-FAPI-Customer-IP-Address"),
+            fapiId,
+            request.getHeader("User-Agent"),
+            request.getHeader("traceparent")
+        );
     }
 
     private static <A extends Annotation> boolean hasAnnotation(HandlerMethod handlerMethod, Class<A> annotationType) {

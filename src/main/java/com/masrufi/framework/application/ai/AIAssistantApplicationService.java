@@ -11,6 +11,7 @@ import com.masrufi.framework.api.ai.AiAssistantDtos.MlModelInfo;
 import com.masrufi.framework.api.ai.AiAssistantDtos.RiskAssessment;
 import com.masrufi.framework.api.ai.AiAssistantDtos.RiskFactor;
 import com.masrufi.framework.api.ai.AiAssistantDtos.SuggestedTerms;
+import com.masrufi.framework.application.audit.AuditService;
 import com.masrufi.framework.application.murabaha.IdempotencyRepositoryPort;
 import com.masrufi.framework.application.murabaha.IdempotencyStore;
 import com.masrufi.framework.application.murabaha.MurabahaJourneyService;
@@ -55,6 +56,7 @@ public class AIAssistantApplicationService {
     private record StoredAnalysis(String ownerPrincipal, ComprehensiveLoanAnalysisResult result) {}
 
     private final OutboxPublishPort outboxPublisher;
+    private final AuditService auditService;
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final IdempotencyStore idempotencyStore;
@@ -64,12 +66,14 @@ public class AIAssistantApplicationService {
     public AIAssistantApplicationService(
         IdempotencyRepositoryPort idempotencyRepository,
         OutboxPublishPort outboxPublisher,
+        AuditService auditService,
         ObjectMapper objectMapper,
         ObjectProvider<Clock> clockProvider
     ) {
         this(
             idempotencyRepository,
             outboxPublisher,
+            auditService,
             objectMapper,
             clockProvider.getIfAvailable(Clock::systemUTC)
         );
@@ -81,7 +85,24 @@ public class AIAssistantApplicationService {
         ObjectMapper objectMapper,
         Clock clock
     ) {
+        this(
+            idempotencyRepository,
+            outboxPublisher,
+            AuditService.inMemoryBacked(outboxPublisher, objectMapper, clock),
+            objectMapper,
+            clock
+        );
+    }
+
+    public AIAssistantApplicationService(
+        IdempotencyRepositoryPort idempotencyRepository,
+        OutboxPublishPort outboxPublisher,
+        AuditService auditService,
+        ObjectMapper objectMapper,
+        Clock clock
+    ) {
         this.outboxPublisher = Objects.requireNonNull(outboxPublisher, "outboxPublisher must not be null");
+        this.auditService = Objects.requireNonNull(auditService, "auditService must not be null");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.idempotencyStore = new IdempotencyStore(
@@ -152,14 +173,43 @@ public class AIAssistantApplicationService {
         String principalId,
         boolean shariaAuditor
     ) {
+        return getAnalysis(analysisId, principalId, shariaAuditor, null, null, null);
+    }
+
+    public ComprehensiveLoanAnalysisResult getAnalysis(
+        String analysisId,
+        String principalId,
+        boolean shariaAuditor,
+        String fapiInteractionId,
+        String customerIpAddress,
+        String traceparent
+    ) {
         StoredAnalysis stored = analyses.get(analysisId);
         if (stored == null) {
             throw new AiAnalysisNotFoundException("AI analysis not found: " + analysisId);
         }
+        String validTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
         if (!shariaAuditor && !Objects.equals(principalId, stored.ownerPrincipal())) {
+            auditService.logSecurityViolation(
+                "AI_ACCESS_DENIED",
+                "Actor lacks ownership or auditor authority for analysis: " + analysisId,
+                principalId,
+                customerIpAddress,
+                fapiInteractionId,
+                null,
+                validTraceparent
+            );
             LOGGER.warn("AI_ACCESS_DENIED analysisId={} principalId={}", analysisId, principalId);
             throw new MandateViolationException("Caller is not authorized to access analysis: " + analysisId);
         }
+        auditService.logDataAccess(
+            "AI_ANALYSIS_READ",
+            analysisId,
+            principalId,
+            customerIpAddress,
+            fapiInteractionId,
+            validTraceparent
+        );
         return stored.result();
     }
 
@@ -293,17 +343,26 @@ public class AIAssistantApplicationService {
         analysisPayload.put("analyzedAt", result.analysisDate().toString());
         publishOutbox(EVENT_ANALYSIS_COMPLETED, result.loanApplicationId(), traceparent, now, analysisPayload);
 
-        Map<String, Object> auditPayload = new LinkedHashMap<>();
-        auditPayload.put("eventId", "aud-" + UUID.randomUUID());
-        auditPayload.put("analysisId", result.analysisId());
-        auditPayload.put("loanApplicationId", result.loanApplicationId());
-        auditPayload.put("actorId", principalId);
-        auditPayload.put("action", "AI_LOAN_ANALYSIS");
-        auditPayload.put("decision", result.overallRecommendation());
-        auditPayload.put("fapiInteractionId", fapiInteractionId);
-        auditPayload.put("customerIpPresent", customerIpAddress != null && !customerIpAddress.isBlank());
-        auditPayload.put("occurredAt", now.toString());
-        publishOutbox(EVENT_AI_AUDIT, result.loanApplicationId(), traceparent, now, auditPayload);
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("analysisId", result.analysisId());
+        extra.put("loanApplicationId", result.loanApplicationId());
+        extra.put("decision", result.overallRecommendation());
+        extra.put("customerIpPresent", customerIpAddress != null && !customerIpAddress.isBlank());
+        auditService.recordUnifiedAudit(
+            EVENT_AI_AUDIT,
+            "urn:masrufi:msf:ai-assistant",
+            AI_AUDIT_MANDATE_REF,
+            "AI_LOAN_ANALYSIS",
+            result.loanApplicationId(),
+            principalId,
+            customerIpAddress,
+            fapiInteractionId,
+            null,
+            traceparent,
+            "REJECT".equals(result.overallRecommendation()) ? AuditService.OUTCOME_DENIED : AuditService.OUTCOME_ALLOWED,
+            "AI loan application underwriting analysis: " + result.overallRecommendation(),
+            extra
+        );
     }
 
     private void publishOutbox(

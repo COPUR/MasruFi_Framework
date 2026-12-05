@@ -8,8 +8,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import com.masrufi.framework.application.audit.AuditService;
+import com.masrufi.framework.application.murabaha.MurabahaOutboxEvent;
+import com.masrufi.framework.application.murabaha.OutboxPublishPort;
+import com.networknt.schema.Error;
+import com.networknt.schema.InputFormat;
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SpecificationVersion;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class MasrufiContractSpecTest {
@@ -85,5 +101,86 @@ class MasrufiContractSpecTest {
         assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans"));
         assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans/{loanId}"));
         assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans/{loanId}/payments"));
+
+        Path auditAsyncApiPath = Path.of("docs/contracts/asyncapi/msf-security-audit-events-v1.yaml");
+        assertTrue(Files.exists(auditAsyncApiPath));
+        JsonNode auditAsyncApi = yamlMapper.readTree(Files.readString(auditAsyncApiPath));
+        assertEquals("3.0.0", auditAsyncApi.path("asyncapi").asText());
+        assertEquals(
+            "amanahfi.islamic.events",
+            auditAsyncApi.path("channels").path("amanahfiIslamicEvents").path("address").asText()
+        );
+        JsonNode auditSchemas = auditAsyncApi.path("components").path("schemas");
+        for (String schemaName : new String[] {
+            "CloudEventsHeaders",
+            "SecurityAuditPayload",
+            "SecurityViolationPayload"
+        }) {
+            JsonNode schema = auditSchemas.path(schemaName);
+            assertFalse(schema.isMissingNode(), "Missing security audit schema " + schemaName);
+            assertFalse(
+                schema.path("additionalProperties").asBoolean(true),
+                schemaName + " must set additionalProperties: false"
+            );
+        }
+
+        // Verify live AuditService outbox JSON validates strictly against msf-security-audit-events-v1.yaml schemas
+        List<MurabahaOutboxEvent> emitted = new ArrayList<>();
+        OutboxPublishPort recordingOutbox = new OutboxPublishPort() {
+            @Override
+            public PublishConfirmation publish(MurabahaOutboxEvent event) {
+                emitted.add(event);
+                return new PublishConfirmation(event.ceId(), Instant.now());
+            }
+
+            @Override
+            public List<MurabahaOutboxEvent> findByCaseId(String caseId) {
+                return List.of();
+            }
+
+            @Override
+            public List<MurabahaOutboxEvent> findAll() {
+                return List.copyOf(emitted);
+            }
+
+            @Override
+            public List<MurabahaOutboxEvent> findByMandateIds(Collection<String> mandateIds) {
+                return List.of();
+            }
+        };
+        AuditService auditService = AuditService.inMemoryBacked(
+            recordingOutbox,
+            new ObjectMapper(),
+            Clock.fixed(Instant.parse("2026-12-05T15:00:00Z"), ZoneOffset.UTC)
+        );
+        String fapiId = UUID.randomUUID().toString();
+        auditService.recordUnifiedAudit(
+            "evt.msf.loan.audit.v1",
+            "urn:masrufi:msf:loans",
+            "loan-controller-gateway",
+            "LOAN_CREATED",
+            "loan-123",
+            "officer-1",
+            "198.51.100.10",
+            fapiId,
+            "MasruFiClient/1.0",
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+            AuditService.OUTCOME_ALLOWED,
+            "Loan created",
+            Map.of("customerIpPresent", true, "fapiAuthDatePresent", true)
+        );
+        auditService.logDataAccess("AI_ANALYSIS_READ", "AI-ANALYSIS-1", "officer-1", "198.51.100.10", fapiId);
+        auditService.logSecurityViolation("AI_ACCESS_DENIED", "Forbidden read", "attacker-1", "198.51.100.10", fapiId);
+
+        SchemaRegistry registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12);
+        Schema auditPayloadSchema = registry.getSchema(auditSchemas.path("SecurityAuditPayload"));
+        Schema violationPayloadSchema = registry.getSchema(auditSchemas.path("SecurityViolationPayload"));
+        assertEquals(3, emitted.size());
+        List<Error> unifiedErrs = auditPayloadSchema.validate(emitted.get(0).payloadJson(), InputFormat.JSON);
+        assertTrue(unifiedErrs.isEmpty(), "SecurityAuditPayload mismatch (with metadata): " + unifiedErrs);
+        List<Error> accessErrs = auditPayloadSchema.validate(emitted.get(1).payloadJson(), InputFormat.JSON);
+        assertTrue(accessErrs.isEmpty(), "SecurityAuditPayload mismatch (logDataAccess): " + accessErrs);
+        List<Error> violErrs = violationPayloadSchema.validate(emitted.get(2).payloadJson(), InputFormat.JSON);
+        assertTrue(violErrs.isEmpty(), "SecurityViolationPayload mismatch: " + violErrs);
     }
 }

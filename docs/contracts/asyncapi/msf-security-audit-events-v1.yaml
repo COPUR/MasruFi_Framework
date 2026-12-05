@@ -1,0 +1,168 @@
+asyncapi: "3.0.0"
+info:
+  title: MasruFi Security Audit Events
+  version: "1.0.0"
+  description: |
+    Bounded-context CloudEvents 1.0 security audit and violation outbox stream (MSF-7 / SEC-T34)
+    published onto `amanahfi.islamic.events` with W3C `traceparent` continuity and privacy-safe
+    hashed IP fingerprints (zero raw PII/IP leakage).
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+defaultContentType: application/json
+channels:
+  amanahfiIslamicEvents:
+    address: amanahfi.islamic.events
+    description: Primary MSF-family Islamic finance domain event and security audit channel.
+    messages:
+      securityAudit:
+        $ref: "#/components/messages/SecurityAuditEvent"
+      securityViolation:
+        $ref: "#/components/messages/SecurityViolationEvent"
+operations:
+  publishSecurityAuditEvents:
+    action: send
+    channel:
+      $ref: "#/components/channels/amanahfiIslamicEvents"
+    summary: Publish FAPI 2.0 security audit and violation events via transactional outbox
+    messages:
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/securityAudit"
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/securityViolation"
+components:
+  schemas:
+    CloudEventsHeaders:
+      type: object
+      additionalProperties: false
+      required:
+        - ce_id
+        - ce_type
+        - ce_specversion
+        - ce_source
+        - ce_time
+        - traceparent
+        - mandateid
+      properties:
+        ce_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        ce_type:
+          type: string
+          enum:
+            - evt.msf.security.audit.v1
+            - evt.msf.security.violation.v1
+            - evt.msf.loan.audit.v1
+            - evt.msf.ai.audit.v1
+        ce_specversion:
+          type: string
+          const: "1.0"
+        ce_source:
+          type: string
+          minLength: 1
+          maxLength: 255
+        ce_time:
+          type: string
+          format: date-time
+        traceparent:
+          type: string
+          pattern: "^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$"
+        mandateid:
+          type: string
+          minLength: 1
+          maxLength: 64
+    SecurityAuditPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - eventId
+        - entityId
+        - actorId
+        - action
+        - outcome
+        - fapiInteractionId
+        - ipPresent
+        - detailSummary
+        - occurredAt
+      properties:
+        eventId:
+          type: string
+          minLength: 1
+        entityId:
+          type: string
+          minLength: 1
+        actorId:
+          type: string
+          minLength: 1
+        action:
+          type: string
+          minLength: 1
+        outcome:
+          type: string
+          enum:
+            - ALLOWED
+            - DENIED
+        fapiInteractionId:
+          type: string
+        ipPresent:
+          type: boolean
+        ipFingerprint:
+          type: [string, "null"]
+        userAgent:
+          type: [string, "null"]
+        detailSummary:
+          type: string
+          maxLength: 512
+        metadata:
+          type: object
+          additionalProperties: true
+        occurredAt:
+          type: string
+          format: date-time
+    SecurityViolationPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - eventId
+        - violationType
+        - actorId
+        - fapiInteractionId
+        - ipPresent
+        - detailSummary
+        - occurredAt
+      properties:
+        eventId:
+          type: string
+          minLength: 1
+        violationType:
+          type: string
+          minLength: 1
+        actorId:
+          type: string
+          minLength: 1
+        fapiInteractionId:
+          type: string
+        ipPresent:
+          type: boolean
+        ipFingerprint:
+          type: [string, "null"]
+        detailSummary:
+          type: string
+          maxLength: 512
+        occurredAt:
+          type: string
+          format: date-time
+  messages:
+    SecurityAuditEvent:
+      name: evt.msf.security.audit.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/SecurityAuditPayload"
+    SecurityViolationEvent:
+      name: evt.msf.security.violation.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/SecurityViolationPayload"

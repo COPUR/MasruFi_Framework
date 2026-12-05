@@ -5,7 +5,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masrufi.framework.application.audit.AuditService;
+import com.masrufi.framework.application.murabaha.MurabahaOutboxEvent;
+import com.masrufi.framework.application.murabaha.OutboxPublishPort;
 import java.lang.reflect.Method;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -114,6 +122,48 @@ class Fapi2ControllerSecurityInterceptorTest {
         MockHttpServletResponse validResp = new MockHttpServletResponse();
         assertTrue(interceptor.preHandle(validReq, validResp, securedHandler));
         assertEquals(validUuid, validResp.getHeader("X-FAPI-Interaction-ID"));
+
+        // Verify interceptor wired with AuditService logs security violations on rejections
+        List<MurabahaOutboxEvent> recorded = new ArrayList<>();
+        OutboxPublishPort outbox = new OutboxPublishPort() {
+            @Override
+            public PublishConfirmation publish(MurabahaOutboxEvent event) {
+                recorded.add(event);
+                return new PublishConfirmation(event.ceId(), Instant.now());
+            }
+
+            @Override
+            public List<MurabahaOutboxEvent> findByCaseId(String caseId) {
+                return recorded.stream().filter(e -> caseId.equals(e.partitionKey())).toList();
+            }
+
+            @Override
+            public List<MurabahaOutboxEvent> findAll() {
+                return List.copyOf(recorded);
+            }
+
+            @Override
+            public List<MurabahaOutboxEvent> findByMandateIds(Collection<String> mandateIds) {
+                return List.of();
+            }
+        };
+        AuditService auditService = AuditService.inMemoryBacked(
+            outbox,
+            new ObjectMapper(),
+            Clock.fixed(Instant.parse("2026-12-05T12:00:00Z"), ZoneOffset.UTC)
+        );
+        Fapi2ControllerSecurityInterceptor auditedInterceptor =
+            new Fapi2ControllerSecurityInterceptor(new ObjectMapper(), auditService);
+        MockHttpServletRequest rejectedReq = new MockHttpServletRequest("POST", "/api/v1/loans");
+        rejectedReq.addHeader("DPoP", "proof-jwt");
+        rejectedReq.addHeader("X-FAPI-Interaction-ID", "bad-uuid");
+        rejectedReq.addHeader("X-FAPI-Customer-IP-Address", "203.0.113.88");
+        MockHttpServletResponse rejectedResp = new MockHttpServletResponse();
+        assertFalse(auditedInterceptor.preHandle(rejectedReq, rejectedResp, securedHandler));
+        assertEquals(400, rejectedResp.getStatus());
+        assertEquals(1, recorded.size());
+        assertEquals(AuditService.EVENT_SECURITY_VIOLATION, recorded.get(0).ceType());
+        assertFalse(recorded.get(0).payloadJson().contains("203.0.113.88"));
     }
 
     private static HandlerMethod handlerFor(Class<?> controllerClass, String methodName) throws Exception {
