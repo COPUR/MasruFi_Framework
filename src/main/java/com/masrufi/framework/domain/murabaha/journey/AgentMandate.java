@@ -148,7 +148,7 @@ public class AgentMandate {
             throw new IllegalArgumentException("amountMinor must be non-negative");
         }
         if (amountMinor > maxFinancingMinor) {
-            throw new MandateViolationException("Requested amount exceeds mandate per-transaction cap");
+            throw new MandateCapExceededException("Requested amount exceeds mandate per-transaction cap");
         }
         long effectiveConsumed = effectiveConsumedForDate(now.atZone(ZoneOffset.UTC).toLocalDate());
         if (amountMinor > dailyAggregateCapMinor - effectiveConsumed) {

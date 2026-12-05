@@ -7,6 +7,7 @@ import com.masrufi.framework.infrastructure.persistence.murabaha.OutboxEventSpri
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @Primary
+@ConditionalOnProperty(name = "masrufi.outbox.kafka.enabled", havingValue = "false", matchIfMissing = true)
 public class JpaOutboxPublisherAdapter implements OutboxPublishPort {
 
     private final OutboxEventSpringDataRepository repository;

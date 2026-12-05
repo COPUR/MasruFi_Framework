@@ -22,6 +22,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,6 +54,26 @@ public class MurabahaJourneyService {
     private final IdempotencyStore idempotencyStore;
 
     @Autowired
+    public MurabahaJourneyService(
+        ShariaBoardRuleCatalog ruleCatalog,
+        AgentMandateRepositoryPort mandateRepository,
+        MurabahaCaseRepositoryPort caseRepository,
+        OutboxPublishPort outboxPublisher,
+        IdempotencyRepositoryPort idempotencyRepository,
+        ObjectMapper objectMapper,
+        ObjectProvider<Clock> clockProvider
+    ) {
+        this(
+            ruleCatalog,
+            mandateRepository,
+            caseRepository,
+            outboxPublisher,
+            idempotencyRepository,
+            objectMapper,
+            clockProvider.getIfAvailable(Clock::systemUTC)
+        );
+    }
+
     public MurabahaJourneyService(
         ShariaBoardRuleCatalog ruleCatalog,
         AgentMandateRepositoryPort mandateRepository,
