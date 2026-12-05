@@ -118,16 +118,29 @@ try {
     { timeout: 15_000 }
   );
   const totalText = await page.textContent("#scheduleTotalValue");
-  const outboxText = await page.textContent("#outboxList");
-  const hasEvents =
-    (outboxText || "").includes("evt.msf.murabaha.requested.v1") &&
-    (outboxText || "").includes("evt.msf.murabaha.sharia-screened.v1") &&
-    (outboxText || "").includes("evt.msf.murabaha.contract-signed.v1") &&
-    (outboxText || "").includes("evt.msf.murabaha.schedule-generated.v1");
+  const outboxTypes = await page.$$eval("#outboxList li", (items) =>
+    items.map((li) => (li.textContent || "").split("|")[0].trim())
+  );
+  const expectedOrder = [
+    "evt.msf.murabaha.requested.v1",
+    "evt.msf.murabaha.sharia-screened.v1",
+    "evt.msf.murabaha.contract-prepared.v1",
+    "evt.msf.murabaha.contract-signed.v1",
+    "evt.msf.murabaha.schedule-generated.v1",
+  ];
+  let orderIdx = 0;
+  for (const ceType of outboxTypes) {
+    if (ceType === expectedOrder[orderIdx]) {
+      orderIdx += 1;
+      if (orderIdx === expectedOrder.length) break;
+    }
+  }
+  const hasOrderedEvents =
+    outboxTypes.length >= expectedOrder.length && orderIdx === expectedOrder.length;
   record(
     "J7_schedule_and_outbox",
-    (totalText || "").includes("108000.00 AED") && hasEvents,
-    `total=${totalText}`
+    (totalText || "").includes("108000.00 AED") && hasOrderedEvents,
+    `total=${totalText} outbox=${outboxTypes.join(" -> ")}`
   );
   await page.screenshot({ path: path.join(artifactsDir, "msf-murabaha-green.png"), fullPage: true });
 } catch (err) {
