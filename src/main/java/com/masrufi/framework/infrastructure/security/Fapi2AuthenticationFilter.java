@@ -21,7 +21,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Fail-closed FAPI 2.0 Bearer JWS + RFC 9449 DPoP + X-FAPI-Interaction-ID authentication filter
- * protecting /api/v1/msf/**.
+ * protecting /api/v1/msf/**, /api/v1/ai/**, and /api/v1/loans/**.
  */
 public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
 
@@ -38,7 +38,14 @@ public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String uri = request.getRequestURI();
-        return uri == null || (!uri.startsWith("/api/v1/msf/") && !uri.startsWith("/api/v1/ai/"));
+        if (uri == null) {
+            return true;
+        }
+        boolean protectedPath = uri.startsWith("/api/v1/msf/")
+            || uri.startsWith("/api/v1/ai/")
+            || uri.equals("/api/v1/loans")
+            || uri.startsWith("/api/v1/loans/");
+        return !protectedPath;
     }
 
     @Override

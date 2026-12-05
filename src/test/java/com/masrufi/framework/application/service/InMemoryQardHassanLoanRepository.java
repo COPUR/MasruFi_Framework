@@ -9,12 +9,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
-final class InMemoryQardHassanLoanRepository {
+public final class InMemoryQardHassanLoanRepository {
 
     private InMemoryQardHassanLoanRepository() {
     }
 
-    static QardHassanLoanRepository create() {
+    public static QardHassanLoanRepository create() {
         Map<String, QardHassanLoan> store = new ConcurrentHashMap<>();
         return (QardHassanLoanRepository) Proxy.newProxyInstance(
                 QardHassanLoanRepository.class.getClassLoader(),

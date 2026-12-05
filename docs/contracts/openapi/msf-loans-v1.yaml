@@ -1,0 +1,485 @@
+openapi: "3.1.0"
+jsonSchemaDialect: "https://json-schema.org/draft/2020-12/schema"
+info:
+  title: MasruFi Hexagonal Qard Hassan Loan API
+  version: "1.0.0"
+  summary: FAPI 2.0 + RFC 9449 DPoP secured hexagonal Qard Hassan loan lifecycle and repayment API (MSF-5 / SEC-T33).
+  description: |
+    Canonical OpenAPI 3.1.0 contract for `LoanController` inside `COPUR/MasruFi_Framework`.
+    - Protected by `@DPoPSecured` and `@FAPISecured` plus `Fapi2AuthenticationFilter` (`RS256`/`ES256` JWS + `DPoP`).
+    - Requires `X-FAPI-Interaction-ID` (UUID) on all endpoints and `X-Idempotency-Key` on mutating `POST` operations.
+    - Enforces BOLA ownership controls and emits CloudEvents 1.0 audit records via the durable transactional outbox.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: https://api.masrufi.example
+    description: MasruFi MSF Loan API gateway
+tags:
+  - name: Loans
+    description: FAPI 2.0 + DPoP secured Qard Hassan loan creation, lookup, and repayment endpoints.
+security:
+  - bearerAuth: []
+    dpopProof: []
+paths:
+  /api/v1/loans:
+    post:
+      operationId: createLoan
+      tags:
+        - Loans
+      summary: Create an idempotent FAPI 2.0 + DPoP secured Qard Hassan loan
+      parameters:
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/FapiAuthDate"
+        - $ref: "#/components/parameters/FapiCustomerIpAddress"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateLoanRequest"
+      responses:
+        "201":
+          description: Qard Hassan loan created (or replayed idempotently within 24h).
+          headers:
+            Location:
+              description: URI of the created loan resource.
+              schema:
+                type: string
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            X-Idempotency-Key:
+              $ref: "#/components/headers/IdempotencyKey"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoanSummaryResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    get:
+      operationId: getLoansByBorrower
+      tags:
+        - Loans
+      summary: List Qard Hassan loans for a borrower with BOLA authorization and audit logging
+      parameters:
+        - $ref: "#/components/parameters/BorrowerIdQuery"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/FapiAuthDate"
+        - $ref: "#/components/parameters/FapiCustomerIpAddress"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Borrower loan summaries.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/LoanSummaryResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/loans/{loanId}:
+    get:
+      operationId: getLoan
+      tags:
+        - Loans
+      summary: Retrieve a Qard Hassan loan summary by loanId with BOLA authorization and audit logging
+      parameters:
+        - $ref: "#/components/parameters/LoanIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/FapiAuthDate"
+        - $ref: "#/components/parameters/FapiCustomerIpAddress"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Qard Hassan loan summary.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoanSummaryResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/loans/{loanId}/payments:
+    post:
+      operationId: processLoanRepayment
+      tags:
+        - Loans
+      summary: Process an idempotent FAPI 2.0 + DPoP secured Qard Hassan loan repayment
+      parameters:
+        - $ref: "#/components/parameters/LoanIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/FapiAuthDate"
+        - $ref: "#/components/parameters/FapiCustomerIpAddress"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProcessLoanPaymentRequest"
+      responses:
+        "200":
+          description: Repayment processed (or replayed idempotently within 24h).
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            X-Idempotency-Key:
+              $ref: "#/components/headers/IdempotencyKey"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoanPaymentReceiptResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    dpopProof:
+      type: apiKey
+      in: header
+      name: DPoP
+  parameters:
+    LoanIdPath:
+      name: loanId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    BorrowerIdQuery:
+      name: borrowerId
+      in: query
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    FapiInteractionId:
+      name: X-FAPI-Interaction-ID
+      in: header
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: X-Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    FapiAuthDate:
+      name: X-FAPI-Auth-Date
+      in: header
+      required: false
+      schema:
+        type: string
+        maxLength: 64
+    FapiCustomerIpAddress:
+      name: X-FAPI-Customer-IP-Address
+      in: header
+      required: false
+      schema:
+        type: string
+        maxLength: 64
+    Traceparent:
+      name: traceparent
+      in: header
+      required: false
+      schema:
+        type: string
+  headers:
+    FapiInteractionId:
+      description: Echoed FAPI 2.0 interaction identifier (UUID).
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      description: Echoed idempotency key for mutating operations.
+      schema:
+        type: string
+    Traceparent:
+      description: W3C Trace Context traceparent header.
+      schema:
+        type: string
+  responses:
+    BadRequest:
+      description: Invalid FAPI header, missing idempotency key, or validation error.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Unauthorized:
+      description: Missing, invalid, or unbound Bearer/DPoP credential.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Forbidden:
+      description: Caller lacks required role or loan ownership authority.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    NotFound:
+      description: Loan resource not found.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Conflict:
+      description: X-Idempotency-Key reused with a different request payload.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+  schemas:
+    ProblemDetails:
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - title
+        - status
+        - code
+        - detail
+        - instance
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          type: string
+        detail:
+          type: string
+        instance:
+          type: string
+        fapiInteractionId:
+          type: [string, "null"]
+    LoanAssetDto:
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - ticker
+        - quantity
+      properties:
+        type:
+          type: string
+          minLength: 1
+          maxLength: 64
+        ticker:
+          type: string
+          minLength: 1
+          maxLength: 32
+        quantity:
+          type: number
+          exclusiveMinimum: 0
+    CreateLoanRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - lenderId
+        - borrowerId
+        - asset
+        - principalAmount
+        - currency
+        - repaymentDate
+        - purpose
+      properties:
+        lenderId:
+          type: string
+          minLength: 1
+          maxLength: 64
+        borrowerId:
+          type: string
+          minLength: 1
+          maxLength: 64
+        asset:
+          $ref: "#/components/schemas/LoanAssetDto"
+        principalAmount:
+          type: number
+          exclusiveMinimum: 0
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+        repaymentDate:
+          type: string
+          format: date
+        purpose:
+          type: string
+          minLength: 1
+          maxLength: 255
+    MoneyDto:
+      type: object
+      additionalProperties: false
+      required:
+        - amount
+        - currency
+      properties:
+        amount:
+          type: number
+        currency:
+          type: string
+    LoanSummaryResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - loanId
+        - lenderId
+        - borrowerId
+        - principalAmount
+        - amountRepaid
+        - remainingBalance
+        - repaymentDate
+        - purpose
+        - status
+      properties:
+        loanId:
+          type: string
+        lenderId:
+          type: string
+        borrowerId:
+          type: string
+        principalAmount:
+          $ref: "#/components/schemas/MoneyDto"
+        amountRepaid:
+          $ref: "#/components/schemas/MoneyDto"
+        remainingBalance:
+          $ref: "#/components/schemas/MoneyDto"
+        repaymentDate:
+          type: string
+          format: date
+        purpose:
+          type: string
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - PAID_OFF
+            - OVERPAID_WITH_HIBA
+    ProcessLoanPaymentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - payerId
+        - amount
+        - currency
+      properties:
+        payerId:
+          type: string
+          minLength: 1
+          maxLength: 64
+        amount:
+          type: number
+          exclusiveMinimum: 0
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+        paymentReference:
+          type: [string, "null"]
+          maxLength: 128
+    PaymentAllocationDto:
+      type: object
+      additionalProperties: false
+      required:
+        - principalApplied
+        - voluntaryHiba
+        - remainingBalanceAfterPayment
+      properties:
+        principalApplied:
+          $ref: "#/components/schemas/MoneyDto"
+        voluntaryHiba:
+          $ref: "#/components/schemas/MoneyDto"
+        remainingBalanceAfterPayment:
+          $ref: "#/components/schemas/MoneyDto"
+    LoanPaymentReceiptResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - paymentId
+        - loanId
+        - payerId
+        - amount
+        - allocation
+        - idempotencyKey
+        - fapiInteractionId
+        - paymentReference
+        - status
+        - processedAt
+      properties:
+        paymentId:
+          type: string
+        loanId:
+          type: string
+        payerId:
+          type: string
+        amount:
+          $ref: "#/components/schemas/MoneyDto"
+        allocation:
+          $ref: "#/components/schemas/PaymentAllocationDto"
+        idempotencyKey:
+          type: string
+        fapiInteractionId:
+          type: string
+        paymentReference:
+          type: string
+        status:
+          type: string
+          enum:
+            - COMPLETED
+        processedAt:
+          type: string
+          format: date-time

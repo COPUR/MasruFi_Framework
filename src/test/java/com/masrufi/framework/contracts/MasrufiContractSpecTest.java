@@ -74,5 +74,16 @@ class MasrufiContractSpecTest {
         assertEquals("3.1.0", aiOpenApi.path("openapi").asText());
         assertNotNull(aiOpenApi.path("paths").get("/api/v1/ai/analyze/loan-application"));
         assertNotNull(aiOpenApi.path("paths").get("/api/v1/ai/analyses/{analysisId}"));
+
+        Path loansOpenApiPath = Path.of("docs/contracts/openapi/msf-loans-v1.yaml");
+        assertTrue(Files.exists(loansOpenApiPath));
+        String loansOpenApiRaw = Files.readString(loansOpenApiPath);
+        assertFalse(loansOpenApiRaw.contains("nullable: true"), "Loans OpenAPI 3.1 must not use nullable: true");
+        JsonNode loansOpenApi = yamlMapper.readTree(loansOpenApiRaw);
+        assertEquals("3.1.0", loansOpenApi.path("openapi").asText());
+        assertEquals("https://json-schema.org/draft/2020-12/schema", loansOpenApi.path("jsonSchemaDialect").asText());
+        assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans"));
+        assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans/{loanId}"));
+        assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans/{loanId}/payments"));
     }
 }
