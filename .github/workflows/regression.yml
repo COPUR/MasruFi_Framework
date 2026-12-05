@@ -4,6 +4,10 @@ on:
   pull_request:
     branches:
       - main
+    # docs-only PRs skip the Testcontainers suite; CI (ci.yml) still runs on every PR and nightly runs the full suite
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   schedule:
     # 02:00 Asia/Dubai (UTC+4)
     - cron: '0 22 * * *'
@@ -19,7 +23,7 @@ concurrency:
 jobs:
   regression:
     name: MVP Acceptance & Shippability Score
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, copur-free]
     permissions:
       contents: read
       pull-requests: write
