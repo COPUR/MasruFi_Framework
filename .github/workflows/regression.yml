@@ -56,7 +56,8 @@ jobs:
           gradle test \
             --tests com.masrufi.framework.acceptance.RunMsfAcceptanceSuite \
             -Dcucumber.filter.tags='(@mvp and @smoke) or @msf' \
-            --no-daemon
+            --no-daemon --max-workers=1 \
+            -Dorg.gradle.jvmargs="-Xms128m -Xmx320m -XX:MaxMetaspaceSize=192m -XX:+UseSerialGC"
 
       - name: Run full nightly MVP acceptance suite against Testcontainers
         if: github.event_name != 'pull_request'
@@ -64,7 +65,8 @@ jobs:
           gradle test \
             --tests com.masrufi.framework.acceptance.RunMsfAcceptanceSuite \
             -Dcucumber.filter.tags='@mvp or @regression' \
-            --no-daemon
+            --no-daemon --max-workers=1 \
+            -Dorg.gradle.jvmargs="-Xms128m -Xmx320m -XX:MaxMetaspaceSize=192m -XX:+UseSerialGC"
 
       - name: Compute shippability score
         if: always()

@@ -43,7 +43,9 @@ jobs:
           gradle-version: '8.14.2'
 
       - name: Run Gradle test, JaCoCo report & coverage gate
-        run: gradle clean check --no-daemon
+        run: >-
+          gradle clean check --no-daemon --max-workers=1
+          -Dorg.gradle.jvmargs="-Xms128m -Xmx320m -XX:MaxMetaspaceSize=192m -XX:+UseSerialGC"
 
   secret-scan:
     name: Gitleaks Secret Scan
