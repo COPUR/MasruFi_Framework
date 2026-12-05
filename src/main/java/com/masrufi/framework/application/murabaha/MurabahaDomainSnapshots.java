@@ -2,10 +2,16 @@ package com.masrufi.framework.application.murabaha;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masrufi.framework.application.waterfall.LateFeeAssessment;
+import com.masrufi.framework.application.waterfall.PartialPaymentDisposition;
+import com.masrufi.framework.application.waterfall.RegulatoryComplianceReport;
+import com.masrufi.framework.application.waterfall.WaterfallAllocationResult;
+import com.masrufi.framework.domain.common.Money;
 import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseStatus;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaFinancingCase;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaInstallment;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -143,6 +149,141 @@ public final class MurabahaDomainSnapshots {
         }
     }
 
+    public record MoneySnapshot(BigDecimal amount, String currency) {
+        public static MoneySnapshot from(Money money) {
+            return new MoneySnapshot(money.getAmount(), money.getCurrency());
+        }
+
+        public Money toDomain() {
+            return new Money(amount, currency);
+        }
+    }
+
+    public record LateFeeSnapshot(
+        MoneySnapshot assessedLateFee,
+        MoneySnapshot penaltyCharge,
+        boolean gracePeriodApplied,
+        boolean respaTransferSafeHarborApplied,
+        boolean fdcpaDisputeFreezeApplied,
+        boolean charityRouted,
+        String assessmentReason
+    ) {
+        public static LateFeeSnapshot from(LateFeeAssessment a) {
+            return new LateFeeSnapshot(
+                MoneySnapshot.from(a.assessedLateFee()),
+                MoneySnapshot.from(a.penaltyCharge()),
+                a.gracePeriodApplied(),
+                a.respaTransferSafeHarborApplied(),
+                a.fdcpaDisputeFreezeApplied(),
+                a.charityRouted(),
+                a.assessmentReason()
+            );
+        }
+
+        public LateFeeAssessment toDomain() {
+            return new LateFeeAssessment(
+                assessedLateFee.toDomain(),
+                penaltyCharge.toDomain(),
+                gracePeriodApplied,
+                respaTransferSafeHarborApplied,
+                fdcpaDisputeFreezeApplied,
+                charityRouted,
+                assessmentReason
+            );
+        }
+    }
+
+    public record WaterfallAllocationSnapshot(
+        String allocationId,
+        String loanId,
+        String payerId,
+        MoneySnapshot paymentAmount,
+        LateFeeSnapshot lateFeeAssessment,
+        MoneySnapshot totalFeesDueBeforePayment,
+        MoneySnapshot interestDueBeforePayment,
+        MoneySnapshot principalDueBeforePayment,
+        MoneySnapshot feesApplied,
+        MoneySnapshot charityAmountRouted,
+        MoneySnapshot interestApplied,
+        MoneySnapshot principalApplied,
+        MoneySnapshot unappliedExcess,
+        MoneySnapshot remainingFeesDue,
+        MoneySnapshot remainingInterestDue,
+        MoneySnapshot remainingPrincipalDue,
+        MoneySnapshot totalRemainingBalance,
+        boolean partialPayment,
+        PartialPaymentDisposition partialPaymentDisposition,
+        RegulatoryComplianceReport compliance,
+        LocalDate paymentReceivedDate,
+        LocalDate creditedDate,
+        String paymentReference,
+        String idempotencyKey,
+        String fapiInteractionId,
+        Instant processedAt
+    ) {
+        public static WaterfallAllocationSnapshot from(WaterfallAllocationResult r) {
+            return new WaterfallAllocationSnapshot(
+                r.allocationId(),
+                r.loanId(),
+                r.payerId(),
+                MoneySnapshot.from(r.paymentAmount()),
+                LateFeeSnapshot.from(r.lateFeeAssessment()),
+                MoneySnapshot.from(r.totalFeesDueBeforePayment()),
+                MoneySnapshot.from(r.interestDueBeforePayment()),
+                MoneySnapshot.from(r.principalDueBeforePayment()),
+                MoneySnapshot.from(r.feesApplied()),
+                MoneySnapshot.from(r.charityAmountRouted()),
+                MoneySnapshot.from(r.interestApplied()),
+                MoneySnapshot.from(r.principalApplied()),
+                MoneySnapshot.from(r.unappliedExcess()),
+                MoneySnapshot.from(r.remainingFeesDue()),
+                MoneySnapshot.from(r.remainingInterestDue()),
+                MoneySnapshot.from(r.remainingPrincipalDue()),
+                MoneySnapshot.from(r.totalRemainingBalance()),
+                r.partialPayment(),
+                r.partialPaymentDisposition(),
+                r.compliance(),
+                r.paymentReceivedDate(),
+                r.creditedDate(),
+                r.paymentReference(),
+                r.idempotencyKey(),
+                r.fapiInteractionId(),
+                r.processedAt()
+            );
+        }
+
+        public WaterfallAllocationResult toDomain() {
+            return new WaterfallAllocationResult(
+                allocationId,
+                loanId,
+                payerId,
+                paymentAmount.toDomain(),
+                lateFeeAssessment.toDomain(),
+                totalFeesDueBeforePayment.toDomain(),
+                interestDueBeforePayment.toDomain(),
+                principalDueBeforePayment.toDomain(),
+                feesApplied.toDomain(),
+                charityAmountRouted.toDomain(),
+                interestApplied.toDomain(),
+                principalApplied.toDomain(),
+                unappliedExcess.toDomain(),
+                remainingFeesDue.toDomain(),
+                remainingInterestDue.toDomain(),
+                remainingPrincipalDue.toDomain(),
+                totalRemainingBalance.toDomain(),
+                partialPayment,
+                partialPaymentDisposition,
+                compliance,
+                paymentReceivedDate,
+                creditedDate,
+                paymentReference,
+                idempotencyKey,
+                fapiInteractionId,
+                processedAt
+            );
+        }
+    }
+
     public static String serializeDomainObject(Object value, ObjectMapper mapper) {
         try {
             if (value instanceof AgentMandate mandate) {
@@ -150,6 +291,9 @@ public final class MurabahaDomainSnapshots {
             }
             if (value instanceof MurabahaFinancingCase financingCase) {
                 return mapper.writeValueAsString(CaseSnapshot.from(financingCase));
+            }
+            if (value instanceof WaterfallAllocationResult allocationResult) {
+                return mapper.writeValueAsString(WaterfallAllocationSnapshot.from(allocationResult));
             }
             return mapper.writeValueAsString(value);
         } catch (JsonProcessingException ex) {
@@ -165,6 +309,9 @@ public final class MurabahaDomainSnapshots {
             }
             if (MurabahaFinancingCase.class.equals(targetType)) {
                 return (T) mapper.readValue(json, CaseSnapshot.class).toDomain();
+            }
+            if (WaterfallAllocationResult.class.equals(targetType)) {
+                return (T) mapper.readValue(json, WaterfallAllocationSnapshot.class).toDomain();
             }
             return mapper.readValue(json, targetType);
         } catch (JsonProcessingException ex) {

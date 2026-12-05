@@ -1,5 +1,6 @@
 package com.masrufi.framework.application.service;
 
+import com.masrufi.framework.application.waterfall.WaterfallAccountMode;
 import com.masrufi.framework.domain.common.Money;
 import com.masrufi.framework.domain.qardhassan.QardHassanLoan;
 import com.masrufi.framework.infrastructure.persistence.QardHassanLoanRepository;
@@ -223,6 +224,91 @@ public class LoanService {
                 saved.getId(), fapiId, loanCurrency);
 
         return new PaymentAllocation(principalApplied, voluntaryHiba, saved.getRemainingBalance());
+    }
+
+    public LoanSummary validateLoanForWaterfall(
+            String loanId,
+            String requestingActorId,
+            boolean privilegedRole,
+            String fapiInteractionId,
+            WaterfallAccountMode accountMode,
+            Money paymentAmount,
+            Money accruedInterestDue,
+            Money principalDue
+    ) {
+        requireValidHeader(fapiInteractionId, "X-FAPI-Interaction-ID");
+        String normalizedLoanId = requireNonBlank(loanId, "loanId");
+        String actorId = requireNonBlank(requestingActorId, "requestingActorId");
+
+        QardHassanLoan loan = loanRepository.findById(normalizedLoanId)
+                .orElseThrow(() -> new LoanNotFoundException(normalizedLoanId));
+
+        if (!privilegedRole && !actorId.equals(loan.getBorrowerId()) && !actorId.equals(loan.getLenderId())) {
+            throw new UnauthorizedLoanAccessException(
+                    actorId,
+                    normalizedLoanId,
+                    "Actor is not authorized to access loan: " + normalizedLoanId
+            );
+        }
+        if (accountMode != WaterfallAccountMode.SHARIA_ZERO_RIBA) {
+            throw new PaymentValidationException(
+                    "Qard Hassan loans strictly enforce SHARIA_ZERO_RIBA mode; " + accountMode + " is prohibited."
+            );
+        }
+        String loanCurrency = loan.getPrincipalAmount().getCurrency();
+        if (paymentAmount == null || !loanCurrency.equals(paymentAmount.getCurrency())) {
+            String actualCurrency = paymentAmount == null ? "null" : paymentAmount.getCurrency();
+            throw new PaymentValidationException(
+                    "Payment currency " + actualCurrency + " does not match loan currency " + loanCurrency + "."
+            );
+        }
+        try {
+            loan.assertZeroRibaWaterfallEligibility(accruedInterestDue, null);
+        } catch (IllegalArgumentException ex) {
+            throw new PaymentValidationException(ex.getMessage());
+        }
+        return toSummary(loan);
+    }
+
+    public void validateWaterfallPrincipalDue(String loanId, Money principalDue) {
+        String normalizedLoanId = requireNonBlank(loanId, "loanId");
+        QardHassanLoan loan = loanRepository.findById(normalizedLoanId)
+                .orElseThrow(() -> new LoanNotFoundException(normalizedLoanId));
+        try {
+            loan.assertZeroRibaWaterfallEligibility(null, principalDue);
+        } catch (IllegalArgumentException ex) {
+            throw new PaymentValidationException(ex.getMessage());
+        }
+    }
+
+    @Transactional
+    public LoanSummary applyWaterfallPrincipalRepayment(
+            String loanId,
+            Money principalApplied,
+            String fapiInteractionId
+    ) {
+        String fapiId = requireValidHeader(fapiInteractionId, "X-FAPI-Interaction-ID");
+        String normalizedLoanId = requireNonBlank(loanId, "loanId");
+        QardHassanLoan loan = loanRepository.findById(normalizedLoanId)
+                .orElseThrow(() -> new LoanNotFoundException(normalizedLoanId));
+        if (principalApplied == null || principalApplied.getAmount().compareTo(BigDecimal.ZERO) == 0) {
+            return toSummary(loan);
+        }
+        if (principalApplied.getAmount().compareTo(BigDecimal.ZERO) < 0) {
+            throw new PaymentValidationException("principalApplied must not be negative.");
+        }
+        String loanCurrency = loan.getPrincipalAmount().getCurrency();
+        if (!loanCurrency.equals(principalApplied.getCurrency())) {
+            throw new PaymentValidationException(
+                    "Principal applied currency " + principalApplied.getCurrency()
+                            + " does not match loan currency " + loanCurrency + "."
+            );
+        }
+        loan.repay(principalApplied);
+        QardHassanLoan saved = loanRepository.save(loan);
+        LOGGER.info("Waterfall principal repayment applied loanId={} amount={} fapiInteractionId={}",
+                saved.getId(), principalApplied, fapiId);
+        return toSummary(saved);
     }
 
     LoanSummary toSummary(QardHassanLoan loan) {

@@ -4,13 +4,16 @@ import com.masrufi.framework.api.loan.LoanDtos.CreateLoanRequest;
 import com.masrufi.framework.api.loan.LoanDtos.LoanPaymentReceiptResponse;
 import com.masrufi.framework.api.loan.LoanDtos.LoanSummaryResponse;
 import com.masrufi.framework.api.loan.LoanDtos.ProcessLoanPaymentRequest;
+import com.masrufi.framework.api.loan.LoanDtos.ProcessWaterfallPaymentRequest;
+import com.masrufi.framework.api.loan.LoanDtos.WaterfallAllocationResponse;
 import com.masrufi.framework.application.loan.LoanOrchestrationService;
 import com.masrufi.framework.application.murabaha.MurabahaJourneyService;
+import com.masrufi.framework.application.waterfall.WaterfallAllocationResult;
 import com.masrufi.framework.infrastructure.security.DPoPSecured;
 import com.masrufi.framework.infrastructure.security.FAPISecured;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import java.net.URI;
 import java.util.List;
 import java.util.Objects;
@@ -40,6 +43,10 @@ import org.springframework.web.bind.annotation.RestController;
 @Validated
 public class LoanController {
 
+    private static final String UUID_REGEX =
+        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
+    private static final String UUID_MSG = "X-FAPI-Interaction-ID must be a valid UUID";
+
     private static final Set<String> PRIVILEGED_ROLES = Set.of(
         "ROLE_LOAN_OFFICER",
         "ROLE_UNDERWRITER",
@@ -61,7 +68,7 @@ public class LoanController {
     public ResponseEntity<LoanSummaryResponse> createLoan(
         Authentication authentication,
         @Valid @RequestBody CreateLoanRequest request,
-        @RequestHeader("X-FAPI-Interaction-ID") @NotNull String fapiInteractionId,
+        @RequestHeader("X-FAPI-Interaction-ID") @NotBlank @Pattern(regexp = UUID_REGEX, message = UUID_MSG) String fapiInteractionId,
         @RequestHeader("X-Idempotency-Key") @NotBlank String idempotencyKey,
         @RequestHeader(value = "X-FAPI-Auth-Date", required = false) String fapiAuthDate,
         @RequestHeader(value = "X-FAPI-Customer-IP-Address", required = false) String customerIpAddress,
@@ -89,7 +96,7 @@ public class LoanController {
     public ResponseEntity<LoanSummaryResponse> getLoan(
         Authentication authentication,
         @PathVariable("loanId") @NotBlank String loanId,
-        @RequestHeader("X-FAPI-Interaction-ID") @NotNull String fapiInteractionId,
+        @RequestHeader("X-FAPI-Interaction-ID") @NotBlank @Pattern(regexp = UUID_REGEX, message = UUID_MSG) String fapiInteractionId,
         @RequestHeader(value = "X-FAPI-Auth-Date", required = false) String fapiAuthDate,
         @RequestHeader(value = "X-FAPI-Customer-IP-Address", required = false) String customerIpAddress,
         @RequestHeader(value = "traceparent", required = false) String traceparent
@@ -114,7 +121,7 @@ public class LoanController {
     public ResponseEntity<List<LoanSummaryResponse>> getLoansByBorrower(
         Authentication authentication,
         @RequestParam("borrowerId") @NotBlank String borrowerId,
-        @RequestHeader("X-FAPI-Interaction-ID") @NotNull String fapiInteractionId,
+        @RequestHeader("X-FAPI-Interaction-ID") @NotBlank @Pattern(regexp = UUID_REGEX, message = UUID_MSG) String fapiInteractionId,
         @RequestHeader(value = "X-FAPI-Auth-Date", required = false) String fapiAuthDate,
         @RequestHeader(value = "X-FAPI-Customer-IP-Address", required = false) String customerIpAddress,
         @RequestHeader(value = "traceparent", required = false) String traceparent
@@ -144,7 +151,7 @@ public class LoanController {
         Authentication authentication,
         @PathVariable("loanId") @NotBlank String loanId,
         @Valid @RequestBody ProcessLoanPaymentRequest request,
-        @RequestHeader("X-FAPI-Interaction-ID") @NotNull String fapiInteractionId,
+        @RequestHeader("X-FAPI-Interaction-ID") @NotBlank @Pattern(regexp = UUID_REGEX, message = UUID_MSG) String fapiInteractionId,
         @RequestHeader("X-Idempotency-Key") @NotBlank String idempotencyKey,
         @RequestHeader(value = "X-FAPI-Auth-Date", required = false) String fapiAuthDate,
         @RequestHeader(value = "X-FAPI-Customer-IP-Address", required = false) String customerIpAddress,
@@ -165,6 +172,37 @@ public class LoanController {
         HttpHeaders headers = correlationHeaders(fapiInteractionId, resolvedTraceparent);
         headers.set("X-Idempotency-Key", idempotencyKey);
         return ResponseEntity.ok().headers(headers).body(receipt);
+    }
+
+    @PostMapping(
+        path = "/{loanId}/payments/waterfall",
+        consumes = MediaType.APPLICATION_JSON_VALUE,
+        produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    @PreAuthorize("hasAnyRole('LOAN_OFFICER', 'UNDERWRITER', 'ADMIN')")
+    public ResponseEntity<WaterfallAllocationResponse> processWaterfallPayment(
+        Authentication authentication,
+        @PathVariable("loanId") @NotBlank String loanId,
+        @Valid @RequestBody ProcessWaterfallPaymentRequest request,
+        @RequestHeader("X-FAPI-Interaction-ID") @NotBlank @Pattern(regexp = UUID_REGEX, message = UUID_MSG) String fapiInteractionId,
+        @RequestHeader("X-Idempotency-Key") @NotBlank String idempotencyKey,
+        @RequestHeader(value = "X-FAPI-Auth-Date", required = false) String fapiAuthDate,
+        @RequestHeader(value = "X-FAPI-Customer-IP-Address", required = false) String customerIpAddress,
+        @RequestHeader(value = "traceparent", required = false) String traceparent
+    ) {
+        String resolvedTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
+        WaterfallAllocationResult result = loanOrchestrationService.processWaterfallPayment(
+            request.toCommand(loanId, fapiInteractionId, idempotencyKey),
+            fapiAuthDate,
+            customerIpAddress,
+            resolvedTraceparent,
+            authentication.getName(),
+            hasPrivilegedRole(authentication)
+        );
+        WaterfallAllocationResponse response = WaterfallAllocationResponse.from(result);
+        HttpHeaders headers = correlationHeaders(fapiInteractionId, resolvedTraceparent);
+        headers.set("X-Idempotency-Key", idempotencyKey);
+        return ResponseEntity.ok().headers(headers).body(response);
     }
 
     private static boolean hasPrivilegedRole(Authentication authentication) {

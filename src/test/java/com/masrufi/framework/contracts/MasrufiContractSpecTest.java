@@ -9,23 +9,36 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.masrufi.framework.application.audit.AuditService;
+import com.masrufi.framework.application.loan.LoanOrchestrationService;
+import com.masrufi.framework.application.murabaha.IdempotencyRepositoryPort;
 import com.masrufi.framework.application.murabaha.MurabahaOutboxEvent;
 import com.masrufi.framework.application.murabaha.OutboxPublishPort;
+import com.masrufi.framework.application.service.CreateLoanCommand;
+import com.masrufi.framework.application.service.InMemoryQardHassanLoanRepository;
+import com.masrufi.framework.application.service.LoanService;
+import com.masrufi.framework.application.waterfall.PaymentWaterfallCommand;
+import com.masrufi.framework.application.waterfall.WaterfallAccountMode;
+import com.masrufi.framework.domain.common.Money;
+import com.masrufi.framework.domain.qardhassan.QardHassanLoan;
 import com.networknt.schema.Error;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.Test;
 
 class MasrufiContractSpecTest {
@@ -101,6 +114,36 @@ class MasrufiContractSpecTest {
         assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans"));
         assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans/{loanId}"));
         assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans/{loanId}/payments"));
+        assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans/{loanId}/payments/waterfall"));
+        assertFalse(
+            loansOpenApi.path("components").path("schemas")
+                .path("WaterfallAllocationResponse").path("properties")
+                .path("charityAmountRouted").isMissingNode(),
+            "WaterfallAllocationResponse OpenAPI schema must expose charityAmountRouted"
+        );
+
+        Path loanAsyncApiPath = Path.of("docs/contracts/asyncapi/msf-loan-events-v1.yaml");
+        assertTrue(Files.exists(loanAsyncApiPath), "Missing docs/contracts/asyncapi/msf-loan-events-v1.yaml");
+        JsonNode loanAsyncApi = yamlMapper.readTree(Files.readString(loanAsyncApiPath));
+        assertEquals("3.0.0", loanAsyncApi.path("asyncapi").asText());
+        assertEquals(
+            "amanahfi.islamic.events",
+            loanAsyncApi.path("channels").path("amanahfiIslamicEvents").path("address").asText()
+        );
+        JsonNode loanSchemas = loanAsyncApi.path("components").path("schemas");
+        for (String schemaName : new String[] {
+            "CloudEventsHeaders",
+            "LoanCreatedPayload",
+            "LoanRepaymentProcessedPayload",
+            "LoanWaterfallAllocatedPayload"
+        }) {
+            JsonNode schema = loanSchemas.path(schemaName);
+            assertFalse(schema.isMissingNode(), "Missing loan event schema " + schemaName);
+            assertFalse(
+                schema.path("additionalProperties").asBoolean(true),
+                schemaName + " must set additionalProperties: false"
+            );
+        }
 
         Path auditAsyncApiPath = Path.of("docs/contracts/asyncapi/msf-security-audit-events-v1.yaml");
         assertTrue(Files.exists(auditAsyncApiPath));
@@ -182,5 +225,78 @@ class MasrufiContractSpecTest {
         assertTrue(accessErrs.isEmpty(), "SecurityAuditPayload mismatch (logDataAccess): " + accessErrs);
         List<Error> violErrs = violationPayloadSchema.validate(emitted.get(2).payloadJson(), InputFormat.JSON);
         assertTrue(violErrs.isEmpty(), "SecurityViolationPayload mismatch: " + violErrs);
+
+        // Verify live LoanOrchestrationService evt.msf.loan.waterfall-allocated.v1 outbox JSON validates against msf-loan-events-v1.yaml
+        var loanRepo = InMemoryQardHassanLoanRepository.create();
+        LoanService loanService = new LoanService(loanRepo);
+        var createdLoan = loanService.createLoan(new CreateLoanCommand(
+            "lender-1",
+            "borrower-1",
+            new QardHassanLoan.Asset("EQUITY", "HLAL", new BigDecimal("5")),
+            new Money(new BigDecimal("1000.00"), "USD"),
+            LocalDate.now().plusMonths(3),
+            "Contract test",
+            fapiId
+        ));
+        Map<String, IdempotencyRepositoryPort.DurableIdempotencyRecord> idemMap = new ConcurrentHashMap<>();
+        IdempotencyRepositoryPort inMemIdem = new IdempotencyRepositoryPort() {
+            @Override
+            public Optional<DurableIdempotencyRecord> findByScopeAndKeyForUpdate(String scope, String idempotencyKey) {
+                return Optional.ofNullable(idemMap.get(DurableIdempotencyRecord.buildRecordId(scope, idempotencyKey)));
+            }
+
+            @Override
+            public DurableIdempotencyRecord saveAndFlush(DurableIdempotencyRecord record) {
+                idemMap.put(record.recordId(), record);
+                return record;
+            }
+
+            @Override
+            public void deleteAndFlush(String recordId) {
+                idemMap.remove(recordId);
+            }
+        };
+        LoanOrchestrationService orchestrationService = new LoanOrchestrationService(
+            loanService,
+            inMemIdem,
+            recordingOutbox,
+            new ObjectMapper().findAndRegisterModules(),
+            Clock.fixed(Instant.parse("2026-12-05T15:00:00Z"), ZoneOffset.UTC)
+        );
+        LocalDate today = LocalDate.of(2026, 12, 5);
+        orchestrationService.processWaterfallPayment(
+            new PaymentWaterfallCommand(
+                createdLoan.loanId(),
+                "borrower-1",
+                new Money(new BigDecimal("250.00"), "USD"),
+                new Money(new BigDecimal("10.00"), "USD"),
+                Money.ofZero("USD"),
+                new Money(new BigDecimal("1000.00"), "USD"),
+                new Money(new BigDecimal("500.00"), "USD"),
+                20,
+                WaterfallAccountMode.SHARIA_ZERO_RIBA,
+                true,
+                false,
+                null,
+                today,
+                today,
+                BigDecimal.ZERO,
+                fapiId,
+                "contract-wf-idem-1",
+                "CONTRACT-WF-1"
+            ),
+            null,
+            null,
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+            "loan-officer-1",
+            true
+        );
+        MurabahaOutboxEvent wfOutbox = emitted.stream()
+            .filter(e -> LoanOrchestrationService.EVENT_LOAN_WATERFALL_ALLOCATED.equals(e.ceType()))
+            .findFirst()
+            .orElseThrow();
+        Schema wfPayloadSchema = registry.getSchema(loanSchemas.path("LoanWaterfallAllocatedPayload"));
+        List<Error> wfErrs = wfPayloadSchema.validate(wfOutbox.payloadJson(), InputFormat.JSON);
+        assertTrue(wfErrs.isEmpty(), "LoanWaterfallAllocatedPayload mismatch: " + wfErrs);
     }
 }

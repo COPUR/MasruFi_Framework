@@ -173,6 +173,52 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/loans/{loanId}/payments/waterfall:
+    post:
+      operationId: processLoanWaterfallPayment
+      tags:
+        - Loans
+      summary: Servicer-restricted payment allocation waterfall across fees, AAOIFI charity commitments, interest, and principal with TILA/RESPA/FDCPA compliance
+      description: |
+        Restricted to privileged servicer roles (`LOAN_OFFICER`, `UNDERWRITER`, `ADMIN`).
+        Enforces `SHARIA_ZERO_RIBA` with zero accrued interest on `QardHassanLoan` records and updates loan repayment balance atomically.
+      parameters:
+        - $ref: "#/components/parameters/LoanIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/FapiAuthDate"
+        - $ref: "#/components/parameters/FapiCustomerIpAddress"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProcessWaterfallPaymentRequest"
+      responses:
+        "200":
+          description: Waterfall payment allocated (or replayed idempotently within 24h).
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            X-Idempotency-Key:
+              $ref: "#/components/headers/IdempotencyKey"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WaterfallAllocationResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
 components:
   securitySchemes:
     bearerAuth:
@@ -481,6 +527,198 @@ components:
           type: string
           enum:
             - COMPLETED
+        processedAt:
+          type: string
+          format: date-time
+    ProcessWaterfallPaymentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - payerId
+        - paymentAmount
+        - currency
+        - existingFeesDue
+        - accruedInterestDue
+        - principalDue
+        - overdueInstallmentAmount
+        - daysPastDue
+        - accountMode
+        - feeAuthorizedByAgreement
+        - activeValidationDispute
+        - paymentReceivedDate
+        - creditedDate
+      properties:
+        payerId:
+          type: string
+          minLength: 1
+          maxLength: 64
+        paymentAmount:
+          type: number
+          exclusiveMinimum: 0
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+        existingFeesDue:
+          type: number
+          minimum: 0
+        accruedInterestDue:
+          type: number
+          minimum: 0
+        principalDue:
+          type: number
+          minimum: 0
+        overdueInstallmentAmount:
+          type: number
+          minimum: 0
+        daysPastDue:
+          type: integer
+          minimum: 0
+        accountMode:
+          type: string
+          enum:
+            - CONVENTIONAL_BANKING
+            - SHARIA_ZERO_RIBA
+        feeAuthorizedByAgreement:
+          type: boolean
+        activeValidationDispute:
+          type: boolean
+        servicingTransferDaysElapsed:
+          type: [integer, "null"]
+          minimum: 0
+        paymentReceivedDate:
+          type: string
+          format: date
+        creditedDate:
+          type: string
+          format: date
+        contractPenaltyApr:
+          type: [number, "null"]
+          minimum: 0
+        paymentReference:
+          type: [string, "null"]
+          maxLength: 128
+    LateFeeAssessmentDto:
+      type: object
+      additionalProperties: false
+      required:
+        - assessedLateFee
+        - penaltyCharge
+        - gracePeriodApplied
+        - respaTransferSafeHarborApplied
+        - fdcpaDisputeFreezeApplied
+        - charityRouted
+        - assessmentReason
+      properties:
+        assessedLateFee:
+          $ref: "#/components/schemas/MoneyDto"
+        penaltyCharge:
+          $ref: "#/components/schemas/MoneyDto"
+        gracePeriodApplied:
+          type: boolean
+        respaTransferSafeHarborApplied:
+          type: boolean
+        fdcpaDisputeFreezeApplied:
+          type: boolean
+        charityRouted:
+          type: boolean
+        assessmentReason:
+          type: string
+    RegulatoryComplianceDto:
+      type: object
+      additionalProperties: false
+      required:
+        - tilaCompliant
+        - respaCompliant
+        - fdcpaCompliant
+        - complianceNotes
+      properties:
+        tilaCompliant:
+          type: boolean
+        respaCompliant:
+          type: boolean
+        fdcpaCompliant:
+          type: boolean
+        complianceNotes:
+          type: array
+          items:
+            type: string
+    WaterfallAllocationResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - allocationId
+        - loanId
+        - payerId
+        - paymentAmount
+        - lateFeeAssessment
+        - totalFeesDueBeforePayment
+        - interestDueBeforePayment
+        - principalDueBeforePayment
+        - feesApplied
+        - charityAmountRouted
+        - interestApplied
+        - principalApplied
+        - unappliedExcess
+        - remainingFeesDue
+        - remainingInterestDue
+        - remainingPrincipalDue
+        - totalRemainingBalance
+        - partialPayment
+        - partialPaymentDisposition
+        - compliance
+        - idempotencyKey
+        - fapiInteractionId
+        - processedAt
+      properties:
+        allocationId:
+          type: string
+        loanId:
+          type: string
+        payerId:
+          type: string
+        paymentAmount:
+          $ref: "#/components/schemas/MoneyDto"
+        lateFeeAssessment:
+          $ref: "#/components/schemas/LateFeeAssessmentDto"
+        totalFeesDueBeforePayment:
+          $ref: "#/components/schemas/MoneyDto"
+        interestDueBeforePayment:
+          $ref: "#/components/schemas/MoneyDto"
+        principalDueBeforePayment:
+          $ref: "#/components/schemas/MoneyDto"
+        feesApplied:
+          $ref: "#/components/schemas/MoneyDto"
+        charityAmountRouted:
+          $ref: "#/components/schemas/MoneyDto"
+        interestApplied:
+          $ref: "#/components/schemas/MoneyDto"
+        principalApplied:
+          $ref: "#/components/schemas/MoneyDto"
+        unappliedExcess:
+          $ref: "#/components/schemas/MoneyDto"
+        remainingFeesDue:
+          $ref: "#/components/schemas/MoneyDto"
+        remainingInterestDue:
+          $ref: "#/components/schemas/MoneyDto"
+        remainingPrincipalDue:
+          $ref: "#/components/schemas/MoneyDto"
+        totalRemainingBalance:
+          $ref: "#/components/schemas/MoneyDto"
+        partialPayment:
+          type: boolean
+        partialPaymentDisposition:
+          type: string
+          enum:
+            - FULL_PAYMENT
+            - PARTIAL_APPLIED_WATERFALL
+            - OVERPAYMENT_WITH_EXCESS
+        compliance:
+          $ref: "#/components/schemas/RegulatoryComplianceDto"
+        idempotencyKey:
+          type: string
+        fapiInteractionId:
+          type: string
         processedAt:
           type: string
           format: date-time
