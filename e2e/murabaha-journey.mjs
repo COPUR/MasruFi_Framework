@@ -17,7 +17,8 @@ if (!credsFile || !fs.existsSync(credsFile)) {
   process.exit(2);
 }
 const creds = JSON.parse(fs.readFileSync(credsFile, "utf8"));
-const artifactsDir = process.env.ARTIFACTS_DIR || path.resolve("e2e/artifacts");
+const e2eDir = path.dirname(new URL(import.meta.url).pathname);
+const artifactsDir = process.env.ARTIFACTS_DIR || path.join(e2eDir, "artifacts");
 fs.mkdirSync(artifactsDir, { recursive: true });
 
 const steps = [];
