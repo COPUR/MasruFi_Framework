@@ -1,7 +1,7 @@
 # Comprehensive Observability & Audit Guide
 ## Enterprise Loan Management System
 
-![Observability Architecture](../../technology-architecture/monitoring/monitoring-observability_v1.0.0.svg)
+![Observability Architecture](../../technology-architecture/monitoring/generated-diagrams/Monitoring%20&%20Observability%20-%20Enterprise%20Loan%20Management%20System_v1.0.0.svg)
 
 ---
 

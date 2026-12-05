@@ -342,4 +342,4 @@ jobs:
 Enterprise Loan Management System
 Production-ready banking software with comprehensive testing and deployment automation
 
-For detailed development guides, see [README-DEV.md](README-DEV.md)
+For detailed development guides, see [README-DEV.md](guides/README-DEV.md)

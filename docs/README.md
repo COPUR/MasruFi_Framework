@@ -21,8 +21,8 @@ Welcome to the comprehensive documentation for the Enhanced Enterprise Banking S
 ### 🚀 Deployment & Operations
 
 #### Deployment Guides
-- [Deployment Guide](deployment/DEPLOYMENT_GUIDE.md) - Comprehensive deployment instructions
-- [Enhanced Docker Guide](deployment/DOCKER_ENHANCED_GUIDE.md) - Advanced Docker deployment
+- [Deployment Guide](DEPLOYMENT_GUIDE.md) - Comprehensive deployment instructions
+- [Enhanced Docker Guide](DOCKER_ARCHITECTURE.md) - Advanced Docker deployment
 - [Docker Architecture](DOCKER_ARCHITECTURE.md) - Container strategy and configuration
 
 #### Infrastructure
@@ -38,7 +38,7 @@ Welcome to the comprehensive documentation for the Enhanced Enterprise Banking S
 - [FAPI Compliance](security-architecture/compliance/FAPI_MCP_LLM_INTERFACE_SUMMARY.md)
 
 #### Compliance Documentation
-- [Compliance Frameworks](compliance/)
+- [Compliance Frameworks](security-architecture/compliance/)
 - [Security Models](security-architecture/security-models/)
 
 ### 🧪 Testing & Quality Assurance
@@ -64,7 +64,7 @@ Welcome to the comprehensive documentation for the Enhanced Enterprise Banking S
 #### API Documentation
 - [API Documentation](API-Documentation.md)
 - [OpenAPI Specification](api/openapi.yml)
-- [GraphQL Schema](../src/main/resources/graphql/schema.graphqls)
+- [GraphQL Schema](enterprise-governance/documentation/GRAPHQL_MCP_INTEGRATION_GUIDE.md)
 
 ### 🏗️ Application Architecture
 
@@ -83,7 +83,7 @@ Welcome to the comprehensive documentation for the Enhanced Enterprise Banking S
 #### Data Management
 - [Data Architecture Guide](data-architecture/README.md)
 - [Database Models](data-architecture/data-models/)
-- [Data Flows](data-architecture/data-flows/)
+- [Data Flows](data-architecture/data-models/)
 
 ### 📊 Technology Architecture
 
@@ -117,7 +117,7 @@ Welcome to the comprehensive documentation for the Enhanced Enterprise Banking S
 |----------|---------|----------|
 | [Architecture Catalogue](architecture/overview/ARCHITECTURE_CATALOGUE.md) | Complete system overview | Architects, Stakeholders |
 | [Security Architecture](security-architecture/README.md) | Security implementation | Security Teams, Architects |
-| [Deployment Guide](deployment/DEPLOYMENT_GUIDE.md) | Production deployment | DevOps, Operations |
+| [Deployment Guide](DEPLOYMENT_GUIDE.md) | Production deployment | DevOps, Operations |
 | [API Documentation](API-Documentation.md) | API reference | Developers, Integrators |
 | [Development Guide](guides/README-DEV.md) | Local development setup | Developers |
 
@@ -134,7 +134,7 @@ Welcome to the comprehensive documentation for the Enhanced Enterprise Banking S
 - [Application Architecture](application-architecture/)
 
 #### For DevOps Engineers
-- [Deployment Guide](deployment/DEPLOYMENT_GUIDE.md)
+- [Deployment Guide](DEPLOYMENT_GUIDE.md)
 - [Docker Architecture](DOCKER_ARCHITECTURE.md)
 - [Infrastructure Architecture](infrastructure-architecture/)
 - [Monitoring Documentation](technology-architecture/monitoring/)
@@ -142,7 +142,7 @@ Welcome to the comprehensive documentation for the Enhanced Enterprise Banking S
 #### For Security Teams
 - [Security Architecture](security-architecture/)
 - [OAuth 2.1 Guide](OAuth2.1-Architecture-Guide.md)
-- [Compliance Documentation](compliance/)
+- [Compliance Documentation](security-architecture/compliance/)
 
 #### For QA Teams
 - [Testing Guide](enterprise-governance/quality-assurance/TESTING.md)

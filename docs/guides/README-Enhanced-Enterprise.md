@@ -12,13 +12,13 @@ This is a comprehensive enterprise banking system implementing all modern archit
 ## System Architecture
 
 ### Security Architecture
-![Enhanced Enterprise Banking Security Architecture](docs/images/Enhanced%20Enterprise%20Banking%20Security%20Architecture.svg)
+![Enhanced Enterprise Banking Security Architecture](../images/Enhanced%20Enterprise%20Banking%20Security%20Architecture.svg)
 
 ### Hexagonal Architecture with DDD
-![Enhanced Enterprise Banking Hexagonal Architecture](docs/images/Enhanced%20Enterprise%20Banking%20-%20Hexagonal%20Architecture.svg)
+![Enhanced Enterprise Banking Hexagonal Architecture](../images/Enhanced%20Enterprise%20Banking%20-%20Hexagonal%20Architecture.svg)
 
 ### Service Mesh Architecture
-![Enhanced Enterprise Banking Service Mesh Architecture](docs/images/Enhanced%20Enterprise%20Banking%20-%20Service%20Mesh%20Architecture.svg)
+![Enhanced Enterprise Banking Service Mesh Architecture](../images/Enhanced%20Enterprise%20Banking%20-%20Service%20Mesh%20Architecture.svg)
 
 ## Enhanced Features
 
@@ -383,12 +383,12 @@ export SPRING_PROFILES_ACTIVE=dev,ai-enabled,debug
 
 ## Documentation
 
-- [Architecture Decision Records](docs/adr/)
-- [API Documentation](docs/api/)
-- [Security Architecture](docs/architecture/security-architecture.puml)
-- [AI Integration Guide](docs/ai/)
-- [Service Mesh Configuration](docs/service-mesh/)
-- [Compliance Documentation](docs/compliance/)
+- [Architecture Decision Records](../architecture/adr/)
+- [API Documentation](../api/)
+- [Security Architecture](../architecture/security-architecture.puml)
+- [AI Integration Guide](../application-architecture/ai-integration/)
+- [Service Mesh Configuration](../architecture/adr/ADR-005-istio-service-mesh.md)
+- [Compliance Documentation](../security-architecture/compliance/)
 
 ## Production Deployment
 

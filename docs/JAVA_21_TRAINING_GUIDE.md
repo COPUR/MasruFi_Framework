@@ -1238,7 +1238,7 @@ By following the patterns and best practices outlined in this guide, your team c
 - [Java 21 Documentation](https://docs.oracle.com/en/java/javase/21/)
 - [Virtual Threads Guide](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html)
 - [Pattern Matching Reference](https://docs.oracle.com/en/java/javase/21/language/pattern-matching.html)
-- [Performance Monitoring Guide](./JAVA_21_PERFORMANCE_ANALYSIS.md)
+- [Performance Monitoring Guide](performance/JAVA_21_PERFORMANCE_ANALYSIS.md)
 - [Deployment Runbook](./JAVA_21_DEPLOYMENT_RUNBOOK.md)
 
 ---

@@ -645,11 +645,11 @@ data:
 
 ## 📚 Security Documentation References
 
-- [FAPI 2.0 Implementation Guide](../security-architecture/FAPI_IMPLEMENTATION_GUIDE.md)
-- [Zero-Trust Architecture](../security-architecture/ZERO_TRUST_ARCHITECTURE.md)
-- [Incident Response Playbook](../security-architecture/INCIDENT_RESPONSE.md)
-- [Security Compliance Matrix](../security-architecture/COMPLIANCE_MATRIX.md)
-- [Penetration Testing Reports](../security-architecture/PENETRATION_TESTING.md)
+- [FAPI 2.0 Implementation Guide](security/FAPI2_DPOP_IMPLEMENTATION_COMPLETE_FINAL.md)
+- [Zero-Trust Architecture](architecture/adr/ADR-006-zero-trust-security.md)
+- [Incident Response Playbook](SECURITY_IMPLEMENTATION_GUIDE.md)
+- [Security Compliance Matrix](security/SECURITY_COMPLIANCE_REPORT.md)
+- [Penetration Testing Reports](security-architecture/Security-Architecture-Overview.md)
 
 ---
 

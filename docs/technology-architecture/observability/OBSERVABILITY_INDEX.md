@@ -52,19 +52,19 @@ This index provides comprehensive access to all observability documentation for 
 ## Regional Compliance Documentation
 
 ### United States (CCPA/SOX)
-- **Configuration**: [US Config](../../observability/config/data-residency/us-config.yml)
+- **Configuration**: [US Config](./config/data-residency/us-config.yml)
 - **Compliance Requirements**: CCPA, SOX, PCI-DSS v4
 - **Data Retention**: 7 years for audit logs, 3 years for transaction logs
 - **Cross-Border Transfer**: Permitted with adequate protections
 
 ### European Union (GDPR)
-- **Configuration**: [EU Config](../../observability/config/data-residency/eu-config.yml)
+- **Configuration**: [EU Config](./config/data-residency/eu-config.yml)
 - **Compliance Requirements**: GDPR, PCI-DSS v4
 - **Data Subject Rights**: Access, rectification, erasure, portability
 - **Cross-Border Transfer**: Standard Contractual Clauses (SCCs)
 
 ### Asia-Pacific (Multi-jurisdictional)
-- **Configuration**: [APAC Config](../../observability/config/data-residency/apac-config.yml)
+- **Configuration**: [APAC Config](./config/data-residency/apac-config.yml)
 - **Compliance Requirements**: Australia Privacy Act, Singapore PDPA, Japan APPI
 - **Regional Variations**: Multi-jurisdictional compliance mapping
 - **Data Localization**: Country-specific requirements
@@ -72,31 +72,31 @@ This index provides comprehensive access to all observability documentation for 
 ## Technical Components
 
 ### OpenTelemetry Collector
-- **Configuration**: [OTEL Config](../../observability/otel/otel-collector-config.yaml)
+- **Configuration**: [OTEL Config](./otel/otel-collector-config.yaml)
 - **Features**: OTLP receivers, data masking, regional routing
 - **Compliance**: PCI-DSS v4 compliant data processing
 - **Integration**: Jaeger, Prometheus, Elasticsearch export
 
 ### Fluent Bit Log Aggregation
-- **Configuration**: [Fluent Bit Config](../../observability/fluentbit/fluent-bit.conf)
-- **Parsers**: [Custom Parsers](../../observability/fluentbit/parsers.conf)
+- **Configuration**: [Fluent Bit Config](./fluentbit/fluent-bit.conf)
+- **Parsers**: [Custom Parsers](./fluentbit/parsers.conf)
 - **Features**: Real-time masking, compliance routing, SIEM integration
 - **Performance**: High-throughput log processing with minimal overhead
 
 ### Elasticsearch Event Store
-- **Templates**: [Index Templates](../../observability/elasticsearch/index-templates/)
+- **Templates**: [Index Templates](./elasticsearch/index-templates/)
 - **Features**: Encrypted storage, compliance indexing, lifecycle management
 - **Schema**: Banking-specific log schema with compliance metadata
 - **Security**: Role-based access with data classification awareness
 
 ### Prometheus Monitoring
-- **Configuration**: [Prometheus Config](../../observability/prometheus/prometheus-secure.yml)
-- **Alerts**: [Alert Rules](../../observability/alerting/prometheus-alerts.yml)
+- **Configuration**: [Prometheus Config](./prometheus/prometheus-secure.yml)
+- **Alerts**: [Alert Rules](./alerting/prometheus-alerts.yml)
 - **Features**: Banking metrics, compliance monitoring, security alerting
 - **Integration**: Multi-region federation, external alert managers
 
 ### Grafana Visualization
-- **Dashboards**: [Banking Dashboards](../../observability/grafana/dashboards/)
+- **Dashboards**: [Banking Dashboards](./grafana/dashboards/)
 - **Features**: PCI-DSS compliance views, business intelligence, security monitoring
 - **Data Sources**: Prometheus, Elasticsearch, Jaeger integration
 - **Customization**: Role-based dashboard access, regional filtering

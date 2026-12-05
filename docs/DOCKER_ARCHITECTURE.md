@@ -836,9 +836,9 @@ scrape_configs:
 ## 📚 Documentation References
 
 ### Related Documentation
-- [Kubernetes Deployment Guide](../k8s/README.md)
+- [Kubernetes Deployment Guide](HELM_CHART_CONFIGURATION_GUIDE.md)
 - [Security Architecture](security-architecture/README.md)
-- [Monitoring Guide](monitoring/README.md)
+- [Monitoring Guide](technology-architecture/monitoring/README.md)
 - [API Documentation](API-Documentation.md)
 
 ### External Resources

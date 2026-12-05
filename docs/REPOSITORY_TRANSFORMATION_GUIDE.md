@@ -272,7 +272,7 @@ Created `scripts/ci-cd-validation.sh` with 7 validation categories:
 - [CI/CD Pipeline Validation Report](CI_CD_VALIDATION_REPORT.md)
 - [Security Transformation Guide](SECURITY_TRANSFORMATION_GUIDE.md)
 - [Docker Architecture Documentation](DOCKER_ARCHITECTURE.md)
-- [Kubernetes Deployment Guide](../deployment/KUBERNETES_DEPLOYMENT_GUIDE.md)
+- [Kubernetes Deployment Guide](DEPLOYMENT_GUIDE_COMPREHENSIVE.md)
 
 ---
 
