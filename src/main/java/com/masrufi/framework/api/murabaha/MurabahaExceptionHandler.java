@@ -1,6 +1,7 @@
 package com.masrufi.framework.api.murabaha;
 
 import com.masrufi.framework.application.service.IdempotencyConflictException;
+import com.masrufi.framework.domain.murabaha.journey.MandateCapExceededException;
 import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseNotFoundException;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaStateConflictException;
@@ -39,6 +40,20 @@ public class MurabahaExceptionHandler {
             "forbidden",
             "Forbidden",
             "Actor lacks required role or HITL authority",
+            request
+        );
+    }
+
+    @ExceptionHandler(MandateCapExceededException.class)
+    public ResponseEntity<MurabahaProblemDetails> handleMandateCapExceeded(
+        MandateCapExceededException ex,
+        HttpServletRequest request
+    ) {
+        return build(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            "mandate_cap_exceeded",
+            "Mandate Cap Exceeded",
+            ex.getMessage(),
             request
         );
     }

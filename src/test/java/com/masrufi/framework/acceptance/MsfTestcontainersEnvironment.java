@@ -1,0 +1,117 @@
+package com.masrufi.framework.acceptance;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import org.apache.kafka.clients.admin.AdminClient;
+import org.apache.kafka.clients.admin.AdminClientConfig;
+import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.Network;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.kafka.KafkaContainer;
+import org.testcontainers.utility.DockerImageName;
+
+/**
+ * Singleton Testcontainers environment (PostgreSQL + Apache Kafka KRaft + Redis) on a shared MSF network.
+ */
+public final class MsfTestcontainersEnvironment {
+
+    public static final String TOPIC_ISLAMIC_EVENTS = "amanahfi.islamic.events";
+
+    private static final Network NETWORK = Network.newNetwork();
+
+    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(
+        DockerImageName.parse("postgres:17.11-alpine")
+    )
+        .withNetwork(NETWORK)
+        .withNetworkAliases("msf-postgres")
+        .withDatabaseName("masrufi_db")
+        .withUsername("masrufi_test")
+        .withPassword("masrufi_test_pw");
+
+    private static final KafkaContainer KAFKA = new KafkaContainer(
+        DockerImageName.parse("apache/kafka:4.3.1")
+    )
+        .withNetwork(NETWORK)
+        .withNetworkAliases("msf-kafka");
+
+    @SuppressWarnings("resource")
+    private static final GenericContainer<?> REDIS = new GenericContainer<>(
+        DockerImageName.parse("redis:8.6.3-alpine")
+    )
+        .withNetwork(NETWORK)
+        .withNetworkAliases("msf-redis")
+        .withExposedPorts(6379)
+        .withStartupTimeout(Duration.ofSeconds(30));
+
+    static {
+        POSTGRES.start();
+        KAFKA.start();
+        REDIS.start();
+        ensureEventsTopicExists();
+    }
+
+    private MsfTestcontainersEnvironment() {}
+
+    public static void ensureStarted() {
+        if (!POSTGRES.isRunning() || !KAFKA.isRunning() || !REDIS.isRunning()) {
+            throw new IllegalStateException("MSF Testcontainers stack is not running");
+        }
+    }
+
+    public static void registerProperties(DynamicPropertyRegistry registry) {
+        ensureStarted();
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        registry.add("spring.jpa.database-platform", () -> "org.hibernate.dialect.PostgreSQLDialect");
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "update");
+
+        registry.add("spring.data.redis.host", REDIS::getHost);
+        registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
+        registry.add("management.health.redis.enabled", () -> "true");
+
+        registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
+        registry.add("masrufi.outbox.kafka.enabled", () -> "true");
+    }
+
+    public static KafkaConsumer<String, String> newEventsConsumer() {
+        Properties props = new Properties();
+        props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers());
+        props.put(ConsumerConfig.GROUP_ID_CONFIG, "msf-acc-consumer-" + UUID.randomUUID());
+        props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+        props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+        props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+        props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
+        KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props);
+        TopicPartition partition = new TopicPartition(TOPIC_ISLAMIC_EVENTS, 0);
+        consumer.assign(List.of(partition));
+        Map<TopicPartition, Long> endOffsets = consumer.endOffsets(List.of(partition));
+        consumer.seek(partition, endOffsets.getOrDefault(partition, 0L));
+        return consumer;
+    }
+
+    private static void ensureEventsTopicExists() {
+        try (AdminClient admin = AdminClient.create(
+            Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers())
+        )) {
+            if (!admin.listTopics().names().get(10, TimeUnit.SECONDS).contains(TOPIC_ISLAMIC_EVENTS)) {
+                admin.createTopics(List.of(new NewTopic(TOPIC_ISLAMIC_EVENTS, 1, (short) 1)))
+                    .all()
+                    .get(10, TimeUnit.SECONDS);
+            }
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to initialize Kafka topic " + TOPIC_ISLAMIC_EVENTS, ex);
+        }
+    }
+}

@@ -23,6 +23,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -52,6 +53,15 @@ public class MurabahaJourneyService {
     private final Map<String, MurabahaFinancingCase> cases = new ConcurrentHashMap<>();
 
     @Autowired
+    public MurabahaJourneyService(
+        ShariaBoardRuleCatalog ruleCatalog,
+        OutboxPublishPort outboxPublisher,
+        ObjectMapper objectMapper,
+        ObjectProvider<Clock> clockProvider
+    ) {
+        this(ruleCatalog, outboxPublisher, objectMapper, clockProvider.getIfAvailable(Clock::systemUTC));
+    }
+
     public MurabahaJourneyService(
         ShariaBoardRuleCatalog ruleCatalog,
         OutboxPublishPort outboxPublisher,

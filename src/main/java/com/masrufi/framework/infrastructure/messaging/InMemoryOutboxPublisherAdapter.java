@@ -7,12 +7,14 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
  * In-process outbox publisher adapter that synchronously awaits publish confirmation.
  */
 @Component
+@ConditionalOnProperty(name = "masrufi.outbox.kafka.enabled", havingValue = "false", matchIfMissing = true)
 public class InMemoryOutboxPublisherAdapter implements OutboxPublishPort {
 
     private final List<MurabahaOutboxEvent> published = new CopyOnWriteArrayList<>();

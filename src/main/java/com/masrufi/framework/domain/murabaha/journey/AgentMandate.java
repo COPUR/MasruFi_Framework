@@ -81,10 +81,10 @@ public class AgentMandate {
             throw new MandateViolationException("Mandate currency mismatch: expected " + currency);
         }
         if (amountMinor > maxFinancingMinor) {
-            throw new MandateViolationException("Requested amount exceeds mandate per-transaction cap");
+            throw new MandateCapExceededException("Requested amount exceeds mandate per-transaction cap");
         }
         if (consumedDailyMinor + amountMinor > dailyAggregateCapMinor) {
-            throw new MandateViolationException("Requested amount exceeds mandate daily aggregate cap");
+            throw new MandateCapExceededException("Requested amount exceeds mandate daily aggregate cap");
         }
     }
 
