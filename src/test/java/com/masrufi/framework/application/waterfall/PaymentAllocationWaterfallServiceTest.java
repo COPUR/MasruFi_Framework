@@ -204,8 +204,8 @@ class PaymentAllocationWaterfallServiceTest {
             UUID.randomUUID().toString(), "idem-unauth-fee", null
         )));
 
-        // TILA prompt crediting flag detects delayed crediting
-        WaterfallAllocationResult delayed = service.allocatePayment(new PaymentWaterfallCommand(
+        // TILA prompt crediting fails closed when creditedDate > paymentReceivedDate
+        assertThrows(PaymentValidationException.class, () -> service.allocatePayment(new PaymentWaterfallCommand(
             "loan-4", "borrower-1",
             new Money(new BigDecimal("500.00"), "USD"),
             Money.ofZero("USD"),
@@ -216,9 +216,68 @@ class PaymentAllocationWaterfallServiceTest {
             WaterfallAccountMode.SHARIA_ZERO_RIBA,
             true, false, null, today, today.plusDays(2), BigDecimal.ZERO,
             UUID.randomUUID().toString(), "idem-tila-delay", null
+        )));
+
+        // FDCPA 1692f(1) allows fee-free principal/interest payments during grace period, RESPA safe harbor, or dispute freeze
+        WaterfallAllocationResult graceNoAuth = service.allocatePayment(new PaymentWaterfallCommand(
+            "loan-4", "borrower-1",
+            new Money(new BigDecimal("100.00"), "USD"),
+            Money.ofZero("USD"),
+            Money.ofZero("USD"),
+            new Money(new BigDecimal("500.00"), "USD"),
+            new Money(new BigDecimal("500.00"), "USD"),
+            10,
+            WaterfallAccountMode.SHARIA_ZERO_RIBA,
+            false, false, null, today, today, BigDecimal.ZERO,
+            UUID.randomUUID().toString(), "idem-grace-no-auth", null
         ));
-        assertFalse(delayed.compliance().tilaCompliant());
-        assertEquals(PartialPaymentDisposition.FULL_PAYMENT, delayed.partialPaymentDisposition());
+        assertTrue(graceNoAuth.lateFeeAssessment().gracePeriodApplied());
+        assertTrue(graceNoAuth.compliance().fdcpaCompliant());
+        assertEquals(new Money(new BigDecimal("100.00"), "USD"), graceNoAuth.principalApplied());
+
+        WaterfallAllocationResult respaNoAuth = service.allocatePayment(new PaymentWaterfallCommand(
+            "loan-4", "borrower-1",
+            new Money(new BigDecimal("100.00"), "USD"),
+            Money.ofZero("USD"),
+            Money.ofZero("USD"),
+            new Money(new BigDecimal("500.00"), "USD"),
+            new Money(new BigDecimal("500.00"), "USD"),
+            30,
+            WaterfallAccountMode.SHARIA_ZERO_RIBA,
+            false, false, 30, today, today, BigDecimal.ZERO,
+            UUID.randomUUID().toString(), "idem-respa-no-auth", null
+        ));
+        assertTrue(respaNoAuth.lateFeeAssessment().respaTransferSafeHarborApplied());
+        assertTrue(respaNoAuth.compliance().fdcpaCompliant());
+
+        WaterfallAllocationResult disputeNoAuth = service.allocatePayment(new PaymentWaterfallCommand(
+            "loan-4", "borrower-1",
+            new Money(new BigDecimal("100.00"), "USD"),
+            Money.ofZero("USD"),
+            Money.ofZero("USD"),
+            new Money(new BigDecimal("500.00"), "USD"),
+            new Money(new BigDecimal("500.00"), "USD"),
+            30,
+            WaterfallAccountMode.SHARIA_ZERO_RIBA,
+            false, true, null, today, today, BigDecimal.ZERO,
+            UUID.randomUUID().toString(), "idem-dispute-no-auth", null
+        ));
+        assertTrue(disputeNoAuth.lateFeeAssessment().fdcpaDisputeFreezeApplied());
+        assertTrue(disputeNoAuth.compliance().fdcpaCompliant());
+
+        // FDCPA 1692f(1) still rejects when a non-zero late fee would actually be assessed without agreement authorization
+        assertThrows(PaymentValidationException.class, () -> service.allocatePayment(new PaymentWaterfallCommand(
+            "loan-4", "borrower-1",
+            new Money(new BigDecimal("100.00"), "USD"),
+            Money.ofZero("USD"),
+            Money.ofZero("USD"),
+            new Money(new BigDecimal("500.00"), "USD"),
+            new Money(new BigDecimal("500.00"), "USD"),
+            20,
+            WaterfallAccountMode.SHARIA_ZERO_RIBA,
+            false, false, null, today, today, BigDecimal.ZERO,
+            UUID.randomUUID().toString(), "idem-late-no-auth", null
+        )));
     }
 
     @Test
@@ -243,23 +302,29 @@ class PaymentAllocationWaterfallServiceTest {
         assertEquals(PartialPaymentDisposition.OVERPAYMENT_WITH_EXCESS, overpaid.partialPaymentDisposition());
         assertEquals(new Money(new BigDecimal("70.00"), "USD"), overpaid.unappliedExcess());
 
-        // Sharia zero-riba mode past grace period routes late commitment fee to charity with 0 penalty interest
+        // Sharia zero-riba mode past grace period routes late commitment fee to charity separately from servicer fees
         WaterfallAllocationResult shariaLate = service.allocatePayment(new PaymentWaterfallCommand(
             "loan-6", "borrower-1",
             new Money(new BigDecimal("200.00"), "USD"),
-            Money.ofZero("USD"),
+            new Money(new BigDecimal("10.00"), "USD"),
             Money.ofZero("USD"),
             new Money(new BigDecimal("500.00"), "USD"),
             new Money(new BigDecimal("500.00"), "USD"),
             20,
             WaterfallAccountMode.SHARIA_ZERO_RIBA,
             true, false, null, today, today, BigDecimal.ZERO,
-            UUID.randomUUID().toString(), "idem-sharia-late", null
+            UUID.randomUUID().toString(), "idem-sharia-late", "REF-SHARIA-1"
         ));
         assertTrue(shariaLate.lateFeeAssessment().charityRouted());
         assertEquals(new Money(new BigDecimal("25.00"), "USD"), shariaLate.lateFeeAssessment().assessedLateFee());
         assertEquals(Money.ofZero("USD"), shariaLate.lateFeeAssessment().penaltyCharge());
-        assertEquals(new Money(new BigDecimal("175.00"), "USD"), shariaLate.principalApplied());
+        assertEquals(new Money(new BigDecimal("10.00"), "USD"), shariaLate.feesApplied());
+        assertEquals(new Money(new BigDecimal("25.00"), "USD"), shariaLate.charityAmountRouted());
+        assertEquals(new Money(new BigDecimal("165.00"), "USD"), shariaLate.principalApplied());
+        assertEquals(today, shariaLate.paymentReceivedDate());
+        assertEquals(today, shariaLate.creditedDate());
+        assertEquals("REF-SHARIA-1", shariaLate.paymentReference());
+        assertEquals(Money.ofZero("USD"), overpaid.charityAmountRouted());
 
         // Validation guards
         assertThrows(PaymentValidationException.class, () -> service.allocatePayment(null));

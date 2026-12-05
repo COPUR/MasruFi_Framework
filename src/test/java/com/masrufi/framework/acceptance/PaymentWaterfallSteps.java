@@ -53,12 +53,12 @@ public class PaymentWaterfallSteps {
         state.setCurrentCaseId(loanId);
     }
 
-    @When("{string} submits a waterfall payment of {bigdecimal} USD with {bigdecimal} fees, {bigdecimal} interest, and {bigdecimal} principal")
-    public void borrowerSubmitsWaterfallPayment(
+    @When("loan officer {string} submits a Sharia waterfall payment for {string} of {bigdecimal} USD with {bigdecimal} fees and {bigdecimal} principal")
+    public void officerSubmitsShariaWaterfallPayment(
+        String officerId,
         String borrowerId,
         BigDecimal paymentAmount,
         BigDecimal feesDue,
-        BigDecimal interestDue,
         BigDecimal principalDue
     ) {
         String loanId = state.getCurrentCaseId();
@@ -69,11 +69,11 @@ public class PaymentWaterfallSteps {
               "paymentAmount": %s,
               "currency": "USD",
               "existingFeesDue": %s,
-              "accruedInterestDue": %s,
+              "accruedInterestDue": 0.00,
               "principalDue": %s,
               "overdueInstallmentAmount": 0.00,
               "daysPastDue": 0,
-              "accountMode": "CONVENTIONAL_BANKING",
+              "accountMode": "SHARIA_ZERO_RIBA",
               "feeAuthorizedByAgreement": true,
               "activeValidationDispute": false,
               "paymentReceivedDate": "%s",
@@ -84,7 +84,6 @@ public class PaymentWaterfallSteps {
             borrowerId,
             paymentAmount.toPlainString(),
             feesDue.toPlainString(),
-            interestDue.toPlainString(),
             principalDue.toPlainString(),
             today,
             today
@@ -92,16 +91,17 @@ public class PaymentWaterfallSteps {
 
         HttpResponse<String> resp = state.postWithXIdempotencyKey(
             "/api/v1/loans/" + loanId + "/payments/waterfall",
-            borrowerId,
-            "BORROWER",
+            officerId,
+            "LOAN_OFFICER",
             state.scopedKey("wf-pay-" + loanId),
             body
         );
         assertEquals(200, resp.statusCode(), resp.body());
     }
 
-    @When("{string} submits a partial waterfall payment of {bigdecimal} USD at {int} days past due within {int} days of servicing transfer")
-    public void borrowerSubmitsPartialWaterfallWithRespaSafeHarbor(
+    @When("loan officer {string} submits a partial Sharia waterfall payment for {string} of {bigdecimal} USD at {int} days past due within {int} days of servicing transfer")
+    public void officerSubmitsPartialShariaWaterfallWithRespaSafeHarbor(
+        String officerId,
         String borrowerId,
         BigDecimal paymentAmount,
         int daysPastDue,
@@ -115,11 +115,11 @@ public class PaymentWaterfallSteps {
               "paymentAmount": %s,
               "currency": "USD",
               "existingFeesDue": 0.00,
-              "accruedInterestDue": 50.00,
+              "accruedInterestDue": 0.00,
               "principalDue": 1000.00,
               "overdueInstallmentAmount": 250.00,
               "daysPastDue": %d,
-              "accountMode": "CONVENTIONAL_BANKING",
+              "accountMode": "SHARIA_ZERO_RIBA",
               "feeAuthorizedByAgreement": true,
               "activeValidationDispute": false,
               "servicingTransferDaysElapsed": %d,
@@ -138,12 +138,114 @@ public class PaymentWaterfallSteps {
 
         HttpResponse<String> resp = state.postWithXIdempotencyKey(
             "/api/v1/loans/" + loanId + "/payments/waterfall",
-            borrowerId,
-            "BORROWER",
+            officerId,
+            "LOAN_OFFICER",
             state.scopedKey("wf-respa-" + loanId),
             body
         );
         assertEquals(200, resp.statusCode(), resp.body());
+    }
+
+    @When("borrower {string} attempts to submit a servicing waterfall payment directly")
+    public void borrowerAttemptsServicingWaterfallPaymentDirectly(String borrowerId) {
+        String loanId = state.getCurrentCaseId();
+        String today = LocalDate.now().toString();
+        String body = """
+            {
+              "payerId": "%s",
+              "paymentAmount": 100.00,
+              "currency": "USD",
+              "existingFeesDue": 0.00,
+              "accruedInterestDue": 0.00,
+              "principalDue": 1000.00,
+              "overdueInstallmentAmount": 0.00,
+              "daysPastDue": 0,
+              "accountMode": "SHARIA_ZERO_RIBA",
+              "feeAuthorizedByAgreement": true,
+              "activeValidationDispute": false,
+              "paymentReceivedDate": "%s",
+              "creditedDate": "%s",
+              "paymentReference": "WF-BORROWER-ATTEMPT"
+            }
+            """.formatted(borrowerId, today, today);
+
+        state.postWithXIdempotencyKey(
+            "/api/v1/loans/" + loanId + "/payments/waterfall",
+            borrowerId,
+            "BORROWER",
+            state.scopedKey("wf-borrower-attempt-" + loanId),
+            body
+        );
+    }
+
+    @Then("the servicing waterfall request is rejected with status {int}")
+    public void servicingWaterfallRequestIsRejectedWithStatus(int expectedStatus) {
+        assertEquals(expectedStatus, state.getLastResponse().statusCode(), state.getLastResponse().body());
+    }
+
+    @When("loan officer {string} submits a Sharia waterfall payment for {string} of {bigdecimal} USD at {int} days past due on {bigdecimal} overdue installment")
+    public void officerSubmitsShariaWaterfallWithLateCharity(
+        String officerId,
+        String borrowerId,
+        BigDecimal paymentAmount,
+        int daysPastDue,
+        BigDecimal overdueInstallment
+    ) {
+        String loanId = state.getCurrentCaseId();
+        String today = LocalDate.now().toString();
+        String body = """
+            {
+              "payerId": "%s",
+              "paymentAmount": %s,
+              "currency": "USD",
+              "existingFeesDue": 0.00,
+              "accruedInterestDue": 0.00,
+              "principalDue": 1000.00,
+              "overdueInstallmentAmount": %s,
+              "daysPastDue": %d,
+              "accountMode": "SHARIA_ZERO_RIBA",
+              "feeAuthorizedByAgreement": true,
+              "activeValidationDispute": false,
+              "paymentReceivedDate": "%s",
+              "creditedDate": "%s",
+              "paymentReference": "WF-CHARITY-001"
+            }
+            """.formatted(
+            borrowerId,
+            paymentAmount.toPlainString(),
+            overdueInstallment.toPlainString(),
+            daysPastDue,
+            today,
+            today
+        );
+
+        HttpResponse<String> resp = state.postWithXIdempotencyKey(
+            "/api/v1/loans/" + loanId + "/payments/waterfall",
+            officerId,
+            "LOAN_OFFICER",
+            state.scopedKey("wf-charity-" + loanId),
+            body
+        );
+        assertEquals(200, resp.statusCode(), resp.body());
+    }
+
+    @Then("the persisted loan remaining balance is {bigdecimal} USD")
+    public void thePersistedLoanRemainingBalanceIs(BigDecimal expectedRemaining) {
+        String loanId = state.getCurrentCaseId();
+        HttpResponse<String> resp = state.get("/api/v1/loans/" + loanId, "loan-officer-1", "LOAN_OFFICER");
+        assertEquals(200, resp.statusCode(), resp.body());
+        assertDecimalEquals(expectedRemaining, state.getLastResponseJson().path("remainingBalance").path("amount"));
+    }
+
+    @Then("the waterfall segregates {bigdecimal} USD to charity separately from {bigdecimal} USD servicer fees")
+    public void theWaterfallSegregatesCharitySeparatelyFromServicerFees(
+        BigDecimal expectedCharity,
+        BigDecimal expectedServicerFees
+    ) {
+        JsonNode json = state.getLastResponseJson();
+        assertDecimalEquals(expectedCharity, json.path("charityAmountRouted").path("amount"));
+        assertDecimalEquals(expectedServicerFees, json.path("feesApplied").path("amount"));
+        assertTrue(json.path("lateFeeAssessment").path("charityRouted").asBoolean());
     }
 
     @Then("the waterfall allocates {bigdecimal} USD to fees, {bigdecimal} USD to interest, and {bigdecimal} USD to principal")
