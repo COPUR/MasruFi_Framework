@@ -113,4 +113,6 @@ node_modules/
 .env
 .env.*
 !.env.example
+e2e/artifacts/
+e2e/node_modules/
 # <<< COMPILE & RUNTIME ARTIFACTS GUARDRAILS <<<
