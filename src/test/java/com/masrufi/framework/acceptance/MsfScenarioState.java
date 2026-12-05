@@ -98,6 +98,27 @@ public class MsfScenarioState {
         String idempotencyKey,
         String body
     ) {
+        return postWithHeaders(path, subject, role, "Idempotency-Key", idempotencyKey, body);
+    }
+
+    public HttpResponse<String> postWithXIdempotencyKey(
+        String path,
+        String subject,
+        String role,
+        String idempotencyKey,
+        String body
+    ) {
+        return postWithHeaders(path, subject, role, "X-Idempotency-Key", idempotencyKey, body);
+    }
+
+    private HttpResponse<String> postWithHeaders(
+        String path,
+        String subject,
+        String role,
+        String idempotencyHeaderName,
+        String idempotencyKey,
+        String body
+    ) {
         KeyPair dpopKey = MurabahaCaseBuilder.dpopKeyForRole(role);
         String token = MurabahaCaseBuilder.buildSignedJwt(subject, role, dpopKey);
         String htu = baseUrl() + stripQuery(path);
@@ -108,7 +129,7 @@ public class MsfScenarioState {
             .header("Authorization", "Bearer " + token)
             .header("DPoP", dpop)
             .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
-            .header("Idempotency-Key", idempotencyKey)
+            .header(idempotencyHeaderName, idempotencyKey)
             .header("traceparent", traceparent)
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build();
