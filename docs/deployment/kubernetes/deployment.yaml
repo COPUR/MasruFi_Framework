@@ -56,7 +56,7 @@ spec:
       # Init containers for dependency checks
       initContainers:
       - name: wait-for-postgres
-        image: postgres:15-alpine
+        image: postgres:17.11-alpine
         command:
         - sh
         - -c
@@ -92,7 +92,7 @@ spec:
           runAsUser: 1000
       
       - name: wait-for-redis
-        image: redis:7-alpine
+        image: redis:8.6.3-alpine
         command:
         - sh
         - -c

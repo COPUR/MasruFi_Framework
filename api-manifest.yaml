@@ -1,0 +1,25 @@
+schemaVersion: "1.0"
+service: masrufi-msf-murabaha
+productFamily: MSF
+boundedContext: islamic-finance-murabaha
+ownerSquad: MSF
+repository: COPUR/MasruFi_Framework
+kaneoCards:
+  - MSF-15
+  - LN-19
+interfaces:
+  - id: msf-murabaha-api
+    type: openapi
+    specVersion: "3.1.0"
+    version: "1.0.0"
+    exposure: partner
+    path: docs/contracts/openapi/msf-murabaha-v1.yaml
+    aspCatalogRef: pending-asp-registration
+  - id: msf-murabaha-events
+    type: asyncapi
+    specVersion: "3.0.0"
+    version: "1.0.0"
+    exposure: internal
+    channel: amanahfi.islamic.events
+    path: docs/contracts/asyncapi/msf-murabaha-events-v1.yaml
+    aspCatalogRef: pending-asp-registration

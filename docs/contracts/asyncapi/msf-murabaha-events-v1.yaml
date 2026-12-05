@@ -1,0 +1,342 @@
+asyncapi: "3.0.0"
+info:
+  title: MasruFi MSF-J1 Murabaha Financing Events
+  version: "1.0.0"
+  summary: Bounded-context CloudEvents 1.0 outbox stream for the MSF-J1 Murabaha financing journey.
+  description: |
+    All MSF-J1 state transitions and decisions are published through the MasruFi transactional outbox onto
+    `amanahfi.islamic.events` (partitioned by `caseId`) with mandatory CloudEvents 1.0 headers (`ce_id`,
+    `ce_type`, `ce_specversion`, `ce_source`, `ce_time`, `traceparent`, `mandateid`). Zero cross-family coupling.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+defaultContentType: application/json
+channels:
+  amanahfiIslamicEvents:
+    address: amanahfi.islamic.events
+    description: Primary MSF-family Islamic finance domain event and audit channel.
+    messages:
+      murabahaRequested:
+        $ref: "#/components/messages/MurabahaRequestedEvent"
+      murabahaShariaScreened:
+        $ref: "#/components/messages/MurabahaShariaScreenedEvent"
+      murabahaContractPrepared:
+        $ref: "#/components/messages/MurabahaContractPreparedEvent"
+      murabahaContractSigned:
+        $ref: "#/components/messages/MurabahaContractSignedEvent"
+      murabahaScheduleGenerated:
+        $ref: "#/components/messages/MurabahaScheduleGeneratedEvent"
+      murabahaAuditDecision:
+        $ref: "#/components/messages/MurabahaAuditDecisionEvent"
+operations:
+  publishMurabahaEvents:
+    action: send
+    channel:
+      $ref: "#/components/channels/amanahfiIslamicEvents"
+    summary: Publish MSF-J1 Murabaha domain and audit events via transactional outbox
+    messages:
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaRequested"
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaShariaScreened"
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaContractPrepared"
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaContractSigned"
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaScheduleGenerated"
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaAuditDecision"
+components:
+  schemas:
+    CloudEventsHeaders:
+      type: object
+      additionalProperties: false
+      required:
+        - ce_id
+        - ce_type
+        - ce_specversion
+        - ce_source
+        - ce_time
+        - traceparent
+        - mandateid
+      properties:
+        ce_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        ce_type:
+          type: string
+          enum:
+            - evt.msf.murabaha.requested.v1
+            - evt.msf.murabaha.sharia-screened.v1
+            - evt.msf.murabaha.contract-prepared.v1
+            - evt.msf.murabaha.contract-signed.v1
+            - evt.msf.murabaha.schedule-generated.v1
+            - evt.msf.murabaha.audit.v1
+        ce_specversion:
+          type: string
+          const: "1.0"
+        ce_source:
+          type: string
+          const: "urn:masrufi:msf:murabaha"
+        ce_time:
+          type: string
+          format: date-time
+        traceparent:
+          type: string
+          pattern: "^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$"
+        mandateid:
+          type: string
+          minLength: 1
+          maxLength: 64
+    MurabahaRequestedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - caseId
+        - mandateId
+        - customerId
+        - assetCategory
+        - supplierRef
+        - costPriceMinor
+        - proposedMarkupMinor
+        - currency
+        - installmentCount
+        - shariaRuleVersion
+      properties:
+        caseId:
+          type: string
+          minLength: 1
+        mandateId:
+          type: string
+          minLength: 1
+        customerId:
+          type: string
+          minLength: 1
+        assetCategory:
+          type: string
+          minLength: 1
+        supplierRef:
+          type: string
+          minLength: 1
+        costPriceMinor:
+          type: integer
+          minimum: 1
+        proposedMarkupMinor:
+          type: integer
+          minimum: 0
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        installmentCount:
+          type: integer
+          minimum: 1
+        shariaRuleVersion:
+          type: string
+          minLength: 1
+    MurabahaShariaScreenedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - caseId
+        - mandateId
+        - shariaRuleVersion
+        - approved
+        - reasons
+        - evaluatedAt
+      properties:
+        caseId:
+          type: string
+          minLength: 1
+        mandateId:
+          type: string
+          minLength: 1
+        shariaRuleVersion:
+          type: string
+          minLength: 1
+        approved:
+          type: boolean
+        reasons:
+          type: array
+          items:
+            type: string
+        evaluatedAt:
+          type: string
+          format: date-time
+    MurabahaContractPreparedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - caseId
+        - mandateId
+        - assetAcquisitionRef
+        - costPriceMinor
+        - markupMinor
+        - totalSaleMinor
+        - currency
+        - awaitingHumanSignature
+      properties:
+        caseId:
+          type: string
+          minLength: 1
+        mandateId:
+          type: string
+          minLength: 1
+        assetAcquisitionRef:
+          type: string
+          minLength: 1
+        costPriceMinor:
+          type: integer
+          minimum: 1
+        markupMinor:
+          type: integer
+          minimum: 0
+        totalSaleMinor:
+          type: integer
+          minimum: 1
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        awaitingHumanSignature:
+          type: boolean
+          const: true
+    MurabahaContractSignedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - caseId
+        - mandateId
+        - humanSignerId
+        - signatureReference
+        - approved
+        - signedAt
+      properties:
+        caseId:
+          type: string
+          minLength: 1
+        mandateId:
+          type: string
+          minLength: 1
+        humanSignerId:
+          type: string
+          minLength: 1
+        signatureReference:
+          type: string
+          minLength: 1
+        approved:
+          type: boolean
+        signedAt:
+          type: string
+          format: date-time
+    MurabahaScheduleGeneratedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - caseId
+        - mandateId
+        - totalSaleMinor
+        - currency
+        - installmentCount
+        - firstDueDate
+      properties:
+        caseId:
+          type: string
+          minLength: 1
+        mandateId:
+          type: string
+          minLength: 1
+        totalSaleMinor:
+          type: integer
+          minimum: 1
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        installmentCount:
+          type: integer
+          minimum: 1
+        firstDueDate:
+          type: string
+          format: date
+    MurabahaAuditDecisionPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - caseId
+        - mandateId
+        - actorId
+        - actorType
+        - decisionStage
+        - outcome
+        - shariaRuleVersion
+        - fapiInteractionId
+        - occurredAt
+      properties:
+        caseId:
+          type: string
+          minLength: 1
+        mandateId:
+          type: string
+          minLength: 1
+        actorId:
+          type: string
+          minLength: 1
+        actorType:
+          type: string
+          enum:
+            - AGENT
+            - HUMAN_SIGNER
+        decisionStage:
+          type: string
+          minLength: 1
+        outcome:
+          type: string
+          enum:
+            - ALLOWED
+            - DENIED
+        shariaRuleVersion:
+          type: string
+          minLength: 1
+        fapiInteractionId:
+          type: string
+          format: uuid
+        occurredAt:
+          type: string
+          format: date-time
+  messages:
+    MurabahaRequestedEvent:
+      name: evt.msf.murabaha.requested.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/MurabahaRequestedPayload"
+    MurabahaShariaScreenedEvent:
+      name: evt.msf.murabaha.sharia-screened.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/MurabahaShariaScreenedPayload"
+    MurabahaContractPreparedEvent:
+      name: evt.msf.murabaha.contract-prepared.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/MurabahaContractPreparedPayload"
+    MurabahaContractSignedEvent:
+      name: evt.msf.murabaha.contract-signed.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/MurabahaContractSignedPayload"
+    MurabahaScheduleGeneratedEvent:
+      name: evt.msf.murabaha.schedule-generated.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/MurabahaScheduleGeneratedPayload"
+    MurabahaAuditDecisionEvent:
+      name: evt.msf.murabaha.audit.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/MurabahaAuditDecisionPayload"
