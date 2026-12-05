@@ -80,7 +80,7 @@ class Fapi2ControllerSecurityInterceptorTest {
         assertFalse(interceptor.preHandle(badAuthDateReq, badAuthDateResp, securedHandler));
         assertEquals(400, badAuthDateResp.getStatus());
 
-        // Blank optional X-FAPI-Customer-IP-Address -> 400
+        // Blank or control-char optional X-FAPI-Customer-IP-Address -> 400
         MockHttpServletRequest badIpReq = new MockHttpServletRequest("POST", "/api/v1/ai/analyze/loan-application");
         badIpReq.addHeader("DPoP", "proof-jwt");
         badIpReq.addHeader("X-FAPI-Interaction-ID", validUuid);
@@ -88,6 +88,22 @@ class Fapi2ControllerSecurityInterceptorTest {
         MockHttpServletResponse badIpResp = new MockHttpServletResponse();
         assertFalse(interceptor.preHandle(badIpReq, badIpResp, securedHandler));
         assertEquals(400, badIpResp.getStatus());
+
+        MockHttpServletRequest ctrlAuthDateReq = new MockHttpServletRequest("POST", "/api/v1/loans");
+        ctrlAuthDateReq.addHeader("DPoP", "proof-jwt");
+        ctrlAuthDateReq.addHeader("X-FAPI-Interaction-ID", validUuid);
+        ctrlAuthDateReq.addHeader("X-FAPI-Auth-Date", "Sat, 05 Dec 2026\n12:00:00 GMT");
+        MockHttpServletResponse ctrlAuthDateResp = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(ctrlAuthDateReq, ctrlAuthDateResp, securedHandler));
+        assertEquals(400, ctrlAuthDateResp.getStatus());
+
+        MockHttpServletRequest ctrlIpReq = new MockHttpServletRequest("POST", "/api/v1/loans");
+        ctrlIpReq.addHeader("DPoP", "proof-jwt");
+        ctrlIpReq.addHeader("X-FAPI-Interaction-ID", validUuid);
+        ctrlIpReq.addHeader("X-FAPI-Customer-IP-Address", "203.0.113.10\r\n");
+        MockHttpServletResponse ctrlIpResp = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(ctrlIpReq, ctrlIpResp, securedHandler));
+        assertEquals(400, ctrlIpResp.getStatus());
 
         // Valid request passes and echoes X-FAPI-Interaction-ID
         MockHttpServletRequest validReq = new MockHttpServletRequest("POST", "/api/v1/ai/analyze/loan-application");

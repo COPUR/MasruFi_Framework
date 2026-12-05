@@ -8,6 +8,7 @@ kaneoCards:
   - MSF-15
   - LN-19
   - MSF-4
+  - MSF-5
 interfaces:
   - id: msf-murabaha-api
     type: openapi
@@ -22,6 +23,13 @@ interfaces:
     version: "1.0.0"
     exposure: internal
     path: docs/contracts/openapi/msf-ai-assistant-v1.yaml
+    aspCatalogRef: pending-asp-registration
+  - id: msf-loans-api
+    type: openapi
+    specVersion: "3.1.0"
+    version: "1.0.0"
+    exposure: internal
+    path: docs/contracts/openapi/msf-loans-v1.yaml
     aspCatalogRef: pending-asp-registration
   - id: msf-murabaha-events
     type: asyncapi

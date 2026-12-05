@@ -94,26 +94,27 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
                 return false;
             }
             String authDate = request.getHeader("X-FAPI-Auth-Date");
-            if (authDate != null && (authDate.isBlank() || authDate.length() > 64)) {
+            if (authDate != null && (authDate.isBlank() || authDate.length() > 64 || containsIsoControl(authDate))) {
                 writeProblem(
                     response,
                     HttpStatus.BAD_REQUEST,
                     "invalid_fapi_auth_date",
                     "Bad Request",
-                    "X-FAPI-Auth-Date header must be non-blank and at most 64 characters",
+                    "X-FAPI-Auth-Date header must be non-blank, at most 64 characters, and free of control chars",
                     request.getRequestURI(),
                     fapiId
                 );
                 return false;
             }
             String customerIp = request.getHeader("X-FAPI-Customer-IP-Address");
-            if (customerIp != null && (customerIp.isBlank() || customerIp.length() > 64)) {
+            if (customerIp != null
+                && (customerIp.isBlank() || customerIp.length() > 64 || containsIsoControl(customerIp))) {
                 writeProblem(
                     response,
                     HttpStatus.BAD_REQUEST,
                     "invalid_fapi_customer_ip",
                     "Bad Request",
-                    "X-FAPI-Customer-IP-Address header must be non-blank and at most 64 characters",
+                    "X-FAPI-Customer-IP-Address header must be non-blank, at most 64 characters, and free of control chars",
                     request.getRequestURI(),
                     fapiId
                 );
@@ -147,6 +148,15 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
             return "none";
         }
         return value.replaceAll("[\\r\\n\\t]", "_");
+    }
+
+    private static boolean containsIsoControl(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isISOControl(value.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void writeProblem(
