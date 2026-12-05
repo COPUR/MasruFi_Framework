@@ -10,6 +10,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masrufi.framework.application.murabaha.MurabahaOutboxEvent;
 import com.masrufi.framework.application.murabaha.OutboxPublishPort;
+import com.masrufi.framework.application.waterfall.PaymentWaterfallLedgerPort;
+import com.masrufi.framework.application.waterfall.WaterfallAllocationResult;
+import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
@@ -54,6 +57,9 @@ class LoanWaterfallControllerIntegrationTest {
 
     @Autowired
     private OutboxPublishPort outboxPublisher;
+
+    @Autowired
+    private PaymentWaterfallLedgerPort waterfallLedgerPort;
 
     private final ObjectMapper jsonMapper = new ObjectMapper();
 
@@ -189,6 +195,12 @@ class LoanWaterfallControllerIntegrationTest {
         // Outbox contains waterfall CloudEvent
         List<MurabahaOutboxEvent> events = outboxPublisher.findByCaseId(loanId);
         assertTrue(events.stream().anyMatch(e -> "evt.msf.loan.waterfall-allocated.v1".equals(e.ceType())));
+
+        // Durable JPA ledger contains persisted waterfall record
+        List<WaterfallAllocationResult> ledgerRecords = waterfallLedgerPort.findByLoanId(loanId);
+        assertEquals(1, ledgerRecords.size());
+        assertEquals(resultJson.path("allocationId").asText(), ledgerRecords.get(0).allocationId());
+        assertEquals(0, new BigDecimal("150.00").compareTo(ledgerRecords.get(0).principalApplied().getAmount()));
     }
 
     private static String buildSignedJwt(String subject, List<String> roles, KeyPair dpopKey) throws Exception {

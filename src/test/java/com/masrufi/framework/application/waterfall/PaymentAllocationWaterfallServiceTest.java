@@ -220,4 +220,72 @@ class PaymentAllocationWaterfallServiceTest {
         assertFalse(delayed.compliance().tilaCompliant());
         assertEquals(PartialPaymentDisposition.FULL_PAYMENT, delayed.partialPaymentDisposition());
     }
+
+    @Test
+    void handlesOverpaymentExcessAndShariaCharityRoutedLateFeeAndValidationGuards() {
+        PaymentAllocationWaterfallService service = newService();
+        LocalDate today = LocalDate.of(2026, 12, 5);
+
+        // Overpayment in conventional mode produces OVERPAYMENT_WITH_EXCESS
+        WaterfallAllocationResult overpaid = service.allocatePayment(new PaymentWaterfallCommand(
+            "loan-5", "borrower-1",
+            new Money(new BigDecimal("200.00"), "USD"),
+            new Money(new BigDecimal("10.00"), "USD"),
+            new Money(new BigDecimal("20.00"), "USD"),
+            new Money(new BigDecimal("100.00"), "USD"),
+            Money.ofZero("USD"),
+            0,
+            WaterfallAccountMode.CONVENTIONAL_BANKING,
+            true, false, null, today, today, BigDecimal.ZERO,
+            UUID.randomUUID().toString(), "idem-overpaid", null
+        ));
+        assertFalse(overpaid.partialPayment());
+        assertEquals(PartialPaymentDisposition.OVERPAYMENT_WITH_EXCESS, overpaid.partialPaymentDisposition());
+        assertEquals(new Money(new BigDecimal("70.00"), "USD"), overpaid.unappliedExcess());
+
+        // Sharia zero-riba mode past grace period routes late commitment fee to charity with 0 penalty interest
+        WaterfallAllocationResult shariaLate = service.allocatePayment(new PaymentWaterfallCommand(
+            "loan-6", "borrower-1",
+            new Money(new BigDecimal("200.00"), "USD"),
+            Money.ofZero("USD"),
+            Money.ofZero("USD"),
+            new Money(new BigDecimal("500.00"), "USD"),
+            new Money(new BigDecimal("500.00"), "USD"),
+            20,
+            WaterfallAccountMode.SHARIA_ZERO_RIBA,
+            true, false, null, today, today, BigDecimal.ZERO,
+            UUID.randomUUID().toString(), "idem-sharia-late", null
+        ));
+        assertTrue(shariaLate.lateFeeAssessment().charityRouted());
+        assertEquals(new Money(new BigDecimal("25.00"), "USD"), shariaLate.lateFeeAssessment().assessedLateFee());
+        assertEquals(Money.ofZero("USD"), shariaLate.lateFeeAssessment().penaltyCharge());
+        assertEquals(new Money(new BigDecimal("175.00"), "USD"), shariaLate.principalApplied());
+
+        // Validation guards
+        assertThrows(PaymentValidationException.class, () -> service.allocatePayment(null));
+        assertThrows(PaymentValidationException.class, () -> service.allocatePayment(new PaymentWaterfallCommand(
+            "loan-6", "borrower-1",
+            new Money(new BigDecimal("100.00"), "USD"),
+            Money.ofZero("EUR"),
+            Money.ofZero("USD"),
+            new Money(new BigDecimal("500.00"), "USD"),
+            Money.ofZero("USD"),
+            0,
+            WaterfallAccountMode.CONVENTIONAL_BANKING,
+            true, false, null, today, today, BigDecimal.ZERO,
+            UUID.randomUUID().toString(), "idem-bad-ccy", null
+        )));
+        assertThrows(PaymentValidationException.class, () -> service.allocatePayment(new PaymentWaterfallCommand(
+            "loan-6", "borrower-1",
+            new Money(new BigDecimal("100.00"), "USD"),
+            Money.ofZero("USD"),
+            Money.ofZero("USD"),
+            new Money(new BigDecimal("500.00"), "USD"),
+            Money.ofZero("USD"),
+            -1,
+            WaterfallAccountMode.CONVENTIONAL_BANKING,
+            true, false, null, today, today, BigDecimal.ZERO,
+            UUID.randomUUID().toString(), "idem-neg-dpd", null
+        )));
+    }
 }

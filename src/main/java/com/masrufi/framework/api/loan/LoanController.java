@@ -4,6 +4,8 @@ import com.masrufi.framework.api.loan.LoanDtos.CreateLoanRequest;
 import com.masrufi.framework.api.loan.LoanDtos.LoanPaymentReceiptResponse;
 import com.masrufi.framework.api.loan.LoanDtos.LoanSummaryResponse;
 import com.masrufi.framework.api.loan.LoanDtos.ProcessLoanPaymentRequest;
+import com.masrufi.framework.api.loan.LoanDtos.ProcessWaterfallPaymentRequest;
+import com.masrufi.framework.api.loan.LoanDtos.WaterfallAllocationResponse;
 import com.masrufi.framework.application.loan.LoanOrchestrationService;
 import com.masrufi.framework.application.murabaha.MurabahaJourneyService;
 import com.masrufi.framework.infrastructure.security.DPoPSecured;
@@ -165,6 +167,39 @@ public class LoanController {
         HttpHeaders headers = correlationHeaders(fapiInteractionId, resolvedTraceparent);
         headers.set("X-Idempotency-Key", idempotencyKey);
         return ResponseEntity.ok().headers(headers).body(receipt);
+    }
+
+    @PostMapping(
+        path = "/{loanId}/payments/waterfall",
+        consumes = MediaType.APPLICATION_JSON_VALUE,
+        produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'BORROWER', 'LOAN_OFFICER', 'UNDERWRITER', 'ADMIN')")
+    public ResponseEntity<WaterfallAllocationResponse> processWaterfallPayment(
+        Authentication authentication,
+        @PathVariable("loanId") @NotBlank String loanId,
+        @Valid @RequestBody ProcessWaterfallPaymentRequest request,
+        @RequestHeader("X-FAPI-Interaction-ID") @NotNull String fapiInteractionId,
+        @RequestHeader("X-Idempotency-Key") @NotBlank String idempotencyKey,
+        @RequestHeader(value = "X-FAPI-Auth-Date", required = false) String fapiAuthDate,
+        @RequestHeader(value = "X-FAPI-Customer-IP-Address", required = false) String customerIpAddress,
+        @RequestHeader(value = "traceparent", required = false) String traceparent
+    ) {
+        String resolvedTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
+        WaterfallAllocationResponse response = loanOrchestrationService.processWaterfallPayment(
+            loanId,
+            idempotencyKey,
+            fapiInteractionId,
+            fapiAuthDate,
+            customerIpAddress,
+            resolvedTraceparent,
+            authentication.getName(),
+            hasPrivilegedRole(authentication),
+            request
+        );
+        HttpHeaders headers = correlationHeaders(fapiInteractionId, resolvedTraceparent);
+        headers.set("X-Idempotency-Key", idempotencyKey);
+        return ResponseEntity.ok().headers(headers).body(response);
     }
 
     private static boolean hasPrivilegedRole(Authentication authentication) {

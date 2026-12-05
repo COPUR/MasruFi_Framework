@@ -101,6 +101,7 @@ class MasrufiContractSpecTest {
         assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans"));
         assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans/{loanId}"));
         assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans/{loanId}/payments"));
+        assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans/{loanId}/payments/waterfall"));
 
         Path auditAsyncApiPath = Path.of("docs/contracts/asyncapi/msf-security-audit-events-v1.yaml");
         assertTrue(Files.exists(auditAsyncApiPath));
