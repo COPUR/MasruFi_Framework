@@ -1,6 +1,8 @@
 package com.masrufi.framework.domain.murabaha.journey;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Objects;
 import java.util.Set;
 
@@ -19,7 +21,9 @@ public class AgentMandate {
     private final Set<String> allowedAssetCategories;
     private final Instant expiresAt;
     private long consumedDailyMinor;
+    private LocalDate lastUsageDate;
     private volatile boolean revoked;
+    private long version;
 
     public AgentMandate(
         String mandateId,
@@ -54,6 +58,42 @@ public class AgentMandate {
         this.expiresAt = Objects.requireNonNull(expiresAt, "expiresAt must not be null");
     }
 
+    public static AgentMandate rehydrate(
+        String mandateId,
+        String agentId,
+        String customerId,
+        Set<String> scopes,
+        long maxFinancingMinor,
+        long dailyAggregateCapMinor,
+        long consumedDailyMinor,
+        LocalDate lastUsageDate,
+        String currency,
+        Set<String> allowedAssetCategories,
+        Instant expiresAt,
+        boolean revoked,
+        long version
+    ) {
+        AgentMandate mandate = new AgentMandate(
+            mandateId,
+            agentId,
+            customerId,
+            scopes,
+            maxFinancingMinor,
+            dailyAggregateCapMinor,
+            currency,
+            allowedAssetCategories,
+            expiresAt
+        );
+        if (consumedDailyMinor < 0) {
+            throw new IllegalArgumentException("consumedDailyMinor must be non-negative");
+        }
+        mandate.consumedDailyMinor = consumedDailyMinor;
+        mandate.lastUsageDate = lastUsageDate;
+        mandate.revoked = revoked;
+        mandate.version = version;
+        return mandate;
+    }
+
     public synchronized void authorize(
         String requiredScope,
         String requestCustomerId,
@@ -62,6 +102,30 @@ public class AgentMandate {
         String requestCurrency,
         Instant now
     ) {
+        validateAuthorization(requiredScope, requestCustomerId, assetCategory, amountMinor, requestCurrency, now);
+    }
+
+    public synchronized void authorizeAndRecordUsage(
+        String requiredScope,
+        String requestCustomerId,
+        String assetCategory,
+        long amountMinor,
+        String requestCurrency,
+        Instant now
+    ) {
+        validateAuthorization(requiredScope, requestCustomerId, assetCategory, amountMinor, requestCurrency, now);
+        recordUsageInternal(amountMinor, now);
+    }
+
+    private void validateAuthorization(
+        String requiredScope,
+        String requestCustomerId,
+        String assetCategory,
+        long amountMinor,
+        String requestCurrency,
+        Instant now
+    ) {
+        Objects.requireNonNull(now, "now must not be null");
         if (revoked) {
             throw new MandateViolationException("Mandate has been revoked: " + mandateId);
         }
@@ -80,11 +144,15 @@ public class AgentMandate {
         if (requestCurrency != null && !currency.equals(requestCurrency)) {
             throw new MandateViolationException("Mandate currency mismatch: expected " + currency);
         }
+        if (amountMinor < 0) {
+            throw new IllegalArgumentException("amountMinor must be non-negative");
+        }
         if (amountMinor > maxFinancingMinor) {
             throw new MandateCapExceededException("Requested amount exceeds mandate per-transaction cap");
         }
-        if (consumedDailyMinor + amountMinor > dailyAggregateCapMinor) {
-            throw new MandateCapExceededException("Requested amount exceeds mandate daily aggregate cap");
+        long effectiveConsumed = effectiveConsumedForDate(now.atZone(ZoneOffset.UTC).toLocalDate());
+        if (amountMinor > dailyAggregateCapMinor - effectiveConsumed) {
+            throw new MandateViolationException("Requested amount exceeds mandate daily aggregate cap");
         }
     }
 
@@ -92,7 +160,31 @@ public class AgentMandate {
         if (amountMinor < 0) {
             throw new IllegalArgumentException("amountMinor must be non-negative");
         }
-        this.consumedDailyMinor += amountMinor;
+        this.consumedDailyMinor = Math.addExact(this.consumedDailyMinor, amountMinor);
+    }
+
+    public synchronized void recordUsage(long amountMinor, Instant now) {
+        Objects.requireNonNull(now, "now must not be null");
+        if (amountMinor < 0) {
+            throw new IllegalArgumentException("amountMinor must be non-negative");
+        }
+        recordUsageInternal(amountMinor, now);
+    }
+
+    private void recordUsageInternal(long amountMinor, Instant now) {
+        LocalDate todayUtc = now.atZone(ZoneOffset.UTC).toLocalDate();
+        if (lastUsageDate != null && !todayUtc.equals(lastUsageDate)) {
+            this.consumedDailyMinor = 0L;
+        }
+        this.lastUsageDate = todayUtc;
+        this.consumedDailyMinor = Math.addExact(this.consumedDailyMinor, amountMinor);
+    }
+
+    private long effectiveConsumedForDate(LocalDate todayUtc) {
+        if (lastUsageDate != null && !todayUtc.equals(lastUsageDate)) {
+            return 0L;
+        }
+        return consumedDailyMinor;
     }
 
     public void revoke() {
@@ -141,6 +233,14 @@ public class AgentMandate {
 
     public boolean isRevoked() {
         return revoked;
+    }
+
+    public synchronized LocalDate getLastUsageDate() {
+        return lastUsageDate;
+    }
+
+    public long getVersion() {
+        return version;
     }
 
     private static String requireNonBlank(String value, String field) {

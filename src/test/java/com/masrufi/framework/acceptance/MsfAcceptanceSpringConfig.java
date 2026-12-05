@@ -13,7 +13,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /**
- * Spring Boot + Cucumber test context backed by singleton MSF Testcontainers and a fixed UTC clock.
+ * Spring Boot + Cucumber test context backed by singleton MSF Testcontainers, FAPI 2.0 JWS keys, and a fixed UTC clock.
  */
 @CucumberContextConfiguration
 @SpringBootTest(
@@ -27,6 +27,7 @@ public class MsfAcceptanceSpringConfig {
     @DynamicPropertySource
     static void registerTestcontainersProperties(DynamicPropertyRegistry registry) {
         MsfTestcontainersEnvironment.registerProperties(registry);
+        MurabahaCaseBuilder.registerFapi2Properties(registry);
     }
 
     @TestConfiguration

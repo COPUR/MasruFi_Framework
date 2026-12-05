@@ -2,36 +2,45 @@ package com.masrufi.framework.infrastructure.messaging;
 
 import com.masrufi.framework.application.murabaha.MurabahaOutboxEvent;
 import com.masrufi.framework.application.murabaha.OutboxPublishPort;
+import com.masrufi.framework.infrastructure.persistence.murabaha.OutboxEventSpringDataRepository;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Primary;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
 /**
- * Kafka outbox publisher emitting CloudEvents 1.0 headers onto amanahfi.islamic.events
- * and awaiting synchronous broker acknowledgment.
+ * Transactional JPA + Kafka outbox bridge persisting CloudEvents 1.0 records in PostgreSQL
+ * and synchronously publishing them onto amanahfi.islamic.events with CloudEvents headers.
  */
 @Component
+@Primary
 @ConditionalOnProperty(name = "masrufi.outbox.kafka.enabled", havingValue = "true")
 public class KafkaOutboxPublisherAdapter implements OutboxPublishPort {
 
     private final KafkaTemplate<String, String> kafkaTemplate;
-    private final List<MurabahaOutboxEvent> published = new CopyOnWriteArrayList<>();
+    private final JpaOutboxPublisherAdapter jpaDelegate;
 
-    public KafkaOutboxPublisherAdapter(KafkaTemplate<String, String> kafkaTemplate) {
+    public KafkaOutboxPublisherAdapter(
+        KafkaTemplate<String, String> kafkaTemplate,
+        OutboxEventSpringDataRepository outboxRepository
+    ) {
         this.kafkaTemplate = Objects.requireNonNull(kafkaTemplate, "kafkaTemplate must not be null");
+        this.jpaDelegate = new JpaOutboxPublisherAdapter(
+            Objects.requireNonNull(outboxRepository, "outboxRepository must not be null")
+        );
     }
 
     @Override
     public PublishConfirmation publish(MurabahaOutboxEvent event) {
+        PublishConfirmation persisted = jpaDelegate.publish(event);
         ProducerRecord<String, String> record = new ProducerRecord<>(
             event.topic(),
             event.partitionKey(),
@@ -47,9 +56,7 @@ public class KafkaOutboxPublisherAdapter implements OutboxPublishPort {
 
         try {
             kafkaTemplate.send(record).get(5, TimeUnit.SECONDS);
-            Instant confirmedAt = Instant.now();
-            published.add(event.withConfirmedAt(confirmedAt));
-            return new PublishConfirmation(event.ceId(), confirmedAt);
+            return persisted;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted awaiting Kafka outbox publish confirmation", ex);
@@ -60,14 +67,17 @@ public class KafkaOutboxPublisherAdapter implements OutboxPublishPort {
 
     @Override
     public List<MurabahaOutboxEvent> findByCaseId(String caseId) {
-        return published.stream()
-            .filter(event -> caseId.equals(event.partitionKey()))
-            .toList();
+        return jpaDelegate.findByCaseId(caseId);
     }
 
     @Override
     public List<MurabahaOutboxEvent> findAll() {
-        return List.copyOf(published);
+        return jpaDelegate.findAll();
+    }
+
+    @Override
+    public List<MurabahaOutboxEvent> findByMandateIds(Collection<String> mandateIds) {
+        return jpaDelegate.findByMandateIds(mandateIds);
     }
 
     private static void addHeader(ProducerRecord<String, String> record, String key, String value) {

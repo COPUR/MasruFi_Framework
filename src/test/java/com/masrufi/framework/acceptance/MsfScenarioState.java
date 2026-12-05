@@ -8,6 +8,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -97,8 +98,10 @@ public class MsfScenarioState {
         String idempotencyKey,
         String body
     ) {
-        String token = MurabahaCaseBuilder.buildJwt(subject, role);
-        String dpop = MurabahaCaseBuilder.buildDpop("POST", "https://api.masrufi.example" + path);
+        KeyPair dpopKey = MurabahaCaseBuilder.dpopKeyForRole(role);
+        String token = MurabahaCaseBuilder.buildSignedJwt(subject, role, dpopKey);
+        String htu = baseUrl() + stripQuery(path);
+        String dpop = MurabahaCaseBuilder.buildDpopProof("POST", htu, token, dpopKey);
         HttpRequest req = HttpRequest.newBuilder(URI.create(baseUrl() + path))
             .timeout(Duration.ofSeconds(10))
             .header("Content-Type", "application/json")
@@ -120,8 +123,10 @@ public class MsfScenarioState {
     }
 
     public HttpResponse<String> get(String path, String subject, String role) {
-        String token = MurabahaCaseBuilder.buildJwt(subject, role);
-        String dpop = MurabahaCaseBuilder.buildDpop("GET", "https://api.masrufi.example" + path);
+        KeyPair dpopKey = MurabahaCaseBuilder.dpopKeyForRole(role);
+        String token = MurabahaCaseBuilder.buildSignedJwt(subject, role, dpopKey);
+        String htu = baseUrl() + stripQuery(path);
+        String dpop = MurabahaCaseBuilder.buildDpopProof("GET", htu, token, dpopKey);
         HttpRequest req = HttpRequest.newBuilder(URI.create(baseUrl() + path))
             .timeout(Duration.ofSeconds(10))
             .header("Authorization", "Bearer " + token)
@@ -138,6 +143,11 @@ public class MsfScenarioState {
         } catch (Exception ex) {
             throw new IllegalStateException("HTTP GET failed for " + path, ex);
         }
+    }
+
+    private static String stripQuery(String path) {
+        int queryIdx = path.indexOf('?');
+        return queryIdx >= 0 ? path.substring(0, queryIdx) : path;
     }
 
     public List<CapturedKafkaEvent> pollKafkaEventsForCase(

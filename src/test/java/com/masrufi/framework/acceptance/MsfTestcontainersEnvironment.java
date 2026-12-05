@@ -21,16 +21,24 @@ import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /**
- * Singleton Testcontainers environment (PostgreSQL + Apache Kafka KRaft + Redis) on a shared MSF network.
+ * Singleton Testcontainers environment (PostgreSQL + Apache Kafka KRaft + Redis) on a shared MSF network
+ * using immutable SHA-256 digest-pinned images.
  */
 public final class MsfTestcontainersEnvironment {
 
     public static final String TOPIC_ISLAMIC_EVENTS = "amanahfi.islamic.events";
 
+    private static final String POSTGRES_DIGEST_IMAGE =
+        "postgres@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0";
+    private static final String KAFKA_DIGEST_IMAGE =
+        "apache/kafka@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837";
+    private static final String REDIS_DIGEST_IMAGE =
+        "redis@sha256:d146f83b1e0f02fc27c26a50cee39338c736674c5959db84363e6ae3cd9e02d2";
+
     private static final Network NETWORK = Network.newNetwork();
 
     private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(
-        DockerImageName.parse("postgres:17.11-alpine")
+        DockerImageName.parse(POSTGRES_DIGEST_IMAGE).asCompatibleSubstituteFor("postgres")
     )
         .withNetwork(NETWORK)
         .withNetworkAliases("msf-postgres")
@@ -39,14 +47,14 @@ public final class MsfTestcontainersEnvironment {
         .withPassword("masrufi_test_pw");
 
     private static final KafkaContainer KAFKA = new KafkaContainer(
-        DockerImageName.parse("apache/kafka:4.3.1")
+        DockerImageName.parse(KAFKA_DIGEST_IMAGE).asCompatibleSubstituteFor("apache/kafka")
     )
         .withNetwork(NETWORK)
         .withNetworkAliases("msf-kafka");
 
     @SuppressWarnings("resource")
     private static final GenericContainer<?> REDIS = new GenericContainer<>(
-        DockerImageName.parse("redis:8.6.3-alpine")
+        DockerImageName.parse(REDIS_DIGEST_IMAGE).asCompatibleSubstituteFor("redis")
     )
         .withNetwork(NETWORK)
         .withNetworkAliases("msf-redis")
@@ -75,7 +83,8 @@ public final class MsfTestcontainersEnvironment {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
         registry.add("spring.jpa.database-platform", () -> "org.hibernate.dialect.PostgreSQLDialect");
-        registry.add("spring.jpa.hibernate.ddl-auto", () -> "update");
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
+        registry.add("spring.flyway.enabled", () -> "true");
 
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));

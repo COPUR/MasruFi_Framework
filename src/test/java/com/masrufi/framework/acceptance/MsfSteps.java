@@ -234,7 +234,9 @@ public class MsfSteps {
     public void theAgentSignsTheContractForCase(String caseAlias) {
         String caseId = state.resolveCaseId(caseAlias);
         state.setCurrentCaseId(caseId);
-        String body = MurabahaCaseBuilder.aMurabahaCase().buildHumanSignRequestJson(true);
+        String body = MurabahaCaseBuilder.aMurabahaCase()
+            .humanSignerId(state.getLastAgentId())
+            .buildHumanSignRequestJson(true);
         state.post(
             "/api/v1/msf/murabaha/requests/" + caseId + "/sign",
             state.getLastAgentId(),

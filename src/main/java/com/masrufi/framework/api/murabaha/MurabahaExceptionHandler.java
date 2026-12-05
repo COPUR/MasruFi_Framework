@@ -11,6 +11,9 @@ import java.net.URI;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -124,6 +127,24 @@ public class MurabahaExceptionHandler {
             ex.getCode(),
             "Invalid Workflow State",
             ex.getMessage(),
+            request
+        );
+    }
+
+    @ExceptionHandler({
+        OptimisticLockingFailureException.class,
+        PessimisticLockingFailureException.class,
+        DataIntegrityViolationException.class
+    })
+    public ResponseEntity<MurabahaProblemDetails> handleConcurrencyConflict(
+        Exception ex,
+        HttpServletRequest request
+    ) {
+        return build(
+            HttpStatus.CONFLICT,
+            "concurrency_conflict",
+            "Concurrent Update Conflict",
+            "Concurrent modification or duplicate idempotency conflict detected; retry safely",
             request
         );
     }

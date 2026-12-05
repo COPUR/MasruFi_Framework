@@ -39,8 +39,9 @@ public class MurabahaJourneyController {
         consumes = MediaType.APPLICATION_JSON_VALUE,
         produces = MediaType.APPLICATION_JSON_VALUE
     )
-    @PreAuthorize("hasAnyRole('MSF_AGENT', 'HUMAN_SIGNER')")
+    @PreAuthorize("hasRole('MSF_AGENT')")
     public ResponseEntity<MurabahaJourneyDtos.MandateResponse> createMandate(
+        Authentication authentication,
         @RequestHeader("X-FAPI-Interaction-ID") String fapiInteractionId,
         @RequestHeader("Idempotency-Key") String idempotencyKey,
         @RequestHeader(value = "traceparent", required = false) String traceparent,
@@ -49,6 +50,7 @@ public class MurabahaJourneyController {
         HttpHeaders headers = correlationHeaders(fapiInteractionId, traceparent);
         AgentMandate created = journeyService.createMandate(
             idempotencyKey,
+            authentication.getName(),
             request.agentId(),
             request.customerId(),
             request.scopes(),
@@ -66,14 +68,20 @@ public class MurabahaJourneyController {
     @GetMapping(path = "/mandates/{mandateId}", produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasAnyRole('MSF_AGENT', 'HUMAN_SIGNER', 'SHARIA_AUDITOR')")
     public ResponseEntity<MurabahaJourneyDtos.MandateResponse> getMandate(
+        Authentication authentication,
         @PathVariable("mandateId") String mandateId,
         @RequestHeader("X-FAPI-Interaction-ID") String fapiInteractionId,
         @RequestHeader(value = "traceparent", required = false) String traceparent
     ) {
         HttpHeaders headers = correlationHeaders(fapiInteractionId, traceparent);
+        AgentMandate mandate = journeyService.getMandate(
+            mandateId,
+            authentication.getName(),
+            isShariaAuditor(authentication)
+        );
         return ResponseEntity.ok()
             .headers(headers)
-            .body(MurabahaJourneyDtos.MandateResponse.from(journeyService.getMandate(mandateId)));
+            .body(MurabahaJourneyDtos.MandateResponse.from(mandate));
     }
 
     @PostMapping(
@@ -81,8 +89,9 @@ public class MurabahaJourneyController {
         consumes = MediaType.APPLICATION_JSON_VALUE,
         produces = MediaType.APPLICATION_JSON_VALUE
     )
-    @PreAuthorize("hasAnyRole('MSF_AGENT', 'HUMAN_SIGNER')")
+    @PreAuthorize("hasAnyRole('MSF_AGENT', 'SHARIA_AUDITOR')")
     public ResponseEntity<MurabahaJourneyDtos.MandateResponse> revokeMandate(
+        Authentication authentication,
         @PathVariable("mandateId") String mandateId,
         @RequestHeader("X-FAPI-Interaction-ID") String fapiInteractionId,
         @RequestHeader("Idempotency-Key") String idempotencyKey,
@@ -90,7 +99,13 @@ public class MurabahaJourneyController {
         @Valid @RequestBody MurabahaJourneyDtos.RevokeMandateRequest request
     ) {
         HttpHeaders headers = correlationHeaders(fapiInteractionId, traceparent);
-        AgentMandate revoked = journeyService.revokeMandate(idempotencyKey, mandateId, request.reason());
+        AgentMandate revoked = journeyService.revokeMandate(
+            idempotencyKey,
+            authentication.getName(),
+            isShariaAuditor(authentication),
+            mandateId,
+            request.reason()
+        );
         return ResponseEntity.ok()
             .headers(headers)
             .body(MurabahaJourneyDtos.MandateResponse.from(revoked));
@@ -197,6 +212,7 @@ public class MurabahaJourneyController {
     )
     @PreAuthorize("hasRole('HUMAN_SIGNER')")
     public ResponseEntity<MurabahaJourneyDtos.MurabahaCaseResponse> signContract(
+        Authentication authentication,
         @PathVariable("caseId") String caseId,
         @RequestHeader("X-FAPI-Interaction-ID") String fapiInteractionId,
         @RequestHeader("Idempotency-Key") String idempotencyKey,
@@ -208,6 +224,7 @@ public class MurabahaJourneyController {
             idempotencyKey,
             fapiInteractionId,
             headers.getFirst("traceparent"),
+            authentication.getName(),
             caseId,
             request.humanSignerId(),
             request.signatureReference(),
@@ -250,30 +267,46 @@ public class MurabahaJourneyController {
     @GetMapping(path = "/murabaha/requests/{caseId}", produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasAnyRole('MSF_AGENT', 'HUMAN_SIGNER', 'SHARIA_AUDITOR')")
     public ResponseEntity<MurabahaJourneyDtos.MurabahaCaseResponse> getCase(
+        Authentication authentication,
         @PathVariable("caseId") String caseId,
         @RequestHeader("X-FAPI-Interaction-ID") String fapiInteractionId,
         @RequestHeader(value = "traceparent", required = false) String traceparent
     ) {
         HttpHeaders headers = correlationHeaders(fapiInteractionId, traceparent);
+        MurabahaFinancingCase financingCase = journeyService.getCase(
+            caseId,
+            authentication.getName(),
+            isShariaAuditor(authentication)
+        );
         return ResponseEntity.ok()
             .headers(headers)
-            .body(MurabahaJourneyDtos.MurabahaCaseResponse.from(journeyService.getCase(caseId)));
+            .body(MurabahaJourneyDtos.MurabahaCaseResponse.from(financingCase));
     }
 
     @GetMapping(path = "/murabaha/outbox", produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasAnyRole('MSF_AGENT', 'HUMAN_SIGNER', 'SHARIA_AUDITOR')")
     public ResponseEntity<MurabahaJourneyDtos.OutboxSnapshotResponse> listOutbox(
+        Authentication authentication,
         @RequestParam(value = "caseId", required = false) String caseId,
         @RequestHeader("X-FAPI-Interaction-ID") String fapiInteractionId,
         @RequestHeader(value = "traceparent", required = false) String traceparent
     ) {
         HttpHeaders headers = correlationHeaders(fapiInteractionId, traceparent);
-        List<MurabahaJourneyDtos.OutboxEventView> events = journeyService.getOutboxEvents(caseId).stream()
+        List<MurabahaJourneyDtos.OutboxEventView> events = journeyService.getOutboxEvents(
+                caseId,
+                authentication.getName(),
+                isShariaAuditor(authentication)
+            ).stream()
             .map(MurabahaJourneyDtos.OutboxEventView::from)
             .toList();
         return ResponseEntity.ok()
             .headers(headers)
             .body(new MurabahaJourneyDtos.OutboxSnapshotResponse(events));
+    }
+
+    private static boolean isShariaAuditor(Authentication authentication) {
+        return authentication.getAuthorities().stream()
+            .anyMatch(a -> "ROLE_SHARIA_AUDITOR".equals(a.getAuthority()));
     }
 
     private static HttpHeaders correlationHeaders(String fapiInteractionId, String traceparent) {
