@@ -1,0 +1,118 @@
+package com.masrufi.framework.infrastructure.security;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.lang.reflect.Method;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.method.HandlerMethod;
+
+class Fapi2ControllerSecurityInterceptorTest {
+
+    private final Fapi2ControllerSecurityInterceptor interceptor =
+        new Fapi2ControllerSecurityInterceptor(new ObjectMapper());
+
+    @AfterEach
+    void cleanupContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void enforcesDpopAndFapiAnnotationsFailClosedAndPassesValidHeaders() throws Exception {
+        HandlerMethod securedHandler = handlerFor(SecuredStubController.class, "endpoint");
+        HandlerMethod plainHandler = handlerFor(UnsecuredStubController.class, "endpoint");
+
+        // Non-HandlerMethod and unannotated handlers pass cleanly
+        assertTrue(interceptor.preHandle(new MockHttpServletRequest(), new MockHttpServletResponse(), "static-handler"));
+        assertTrue(interceptor.preHandle(new MockHttpServletRequest(), new MockHttpServletResponse(), plainHandler));
+
+        // Unauthenticated -> 401 invalid_dpop_proof
+        MockHttpServletRequest unauthReq = new MockHttpServletRequest("POST", "/api/v1/ai/analyze/loan-application");
+        unauthReq.addHeader("DPoP", "proof");
+        unauthReq.addHeader("X-FAPI-Interaction-ID", UUID.randomUUID().toString());
+        MockHttpServletResponse unauthResp = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(unauthReq, unauthResp, securedHandler));
+        assertEquals(401, unauthResp.getStatus());
+        assertTrue(unauthResp.getContentAsString().contains("invalid_dpop_proof"));
+
+        // Authenticate SecurityContext
+        SecurityContextHolder.getContext().setAuthentication(
+            new UsernamePasswordAuthenticationToken(
+                "officer-1",
+                null,
+                List.of(new SimpleGrantedAuthority("ROLE_LOAN_OFFICER"))
+            )
+        );
+
+        // Missing DPoP header -> 401
+        MockHttpServletRequest noDpopReq = new MockHttpServletRequest("POST", "/api/v1/ai/analyze/loan-application");
+        noDpopReq.addHeader("X-FAPI-Interaction-ID", UUID.randomUUID().toString());
+        MockHttpServletResponse noDpopResp = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(noDpopReq, noDpopResp, securedHandler));
+        assertEquals(401, noDpopResp.getStatus());
+
+        // Invalid X-FAPI-Interaction-ID -> 400
+        MockHttpServletRequest badFapiReq = new MockHttpServletRequest("POST", "/api/v1/ai/analyze/loan-application");
+        badFapiReq.addHeader("DPoP", "proof-jwt");
+        badFapiReq.addHeader("X-FAPI-Interaction-ID", "not-a-uuid");
+        MockHttpServletResponse badFapiResp = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(badFapiReq, badFapiResp, securedHandler));
+        assertEquals(400, badFapiResp.getStatus());
+        assertTrue(badFapiResp.getContentAsString().contains("invalid_fapi_interaction_id"));
+
+        // Blank optional X-FAPI-Auth-Date -> 400
+        String validUuid = UUID.randomUUID().toString();
+        MockHttpServletRequest badAuthDateReq = new MockHttpServletRequest("POST", "/api/v1/ai/analyze/loan-application");
+        badAuthDateReq.addHeader("DPoP", "proof-jwt");
+        badAuthDateReq.addHeader("X-FAPI-Interaction-ID", validUuid);
+        badAuthDateReq.addHeader("X-FAPI-Auth-Date", "   ");
+        MockHttpServletResponse badAuthDateResp = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(badAuthDateReq, badAuthDateResp, securedHandler));
+        assertEquals(400, badAuthDateResp.getStatus());
+
+        // Blank optional X-FAPI-Customer-IP-Address -> 400
+        MockHttpServletRequest badIpReq = new MockHttpServletRequest("POST", "/api/v1/ai/analyze/loan-application");
+        badIpReq.addHeader("DPoP", "proof-jwt");
+        badIpReq.addHeader("X-FAPI-Interaction-ID", validUuid);
+        badIpReq.addHeader("X-FAPI-Customer-IP-Address", " ");
+        MockHttpServletResponse badIpResp = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(badIpReq, badIpResp, securedHandler));
+        assertEquals(400, badIpResp.getStatus());
+
+        // Valid request passes and echoes X-FAPI-Interaction-ID
+        MockHttpServletRequest validReq = new MockHttpServletRequest("POST", "/api/v1/ai/analyze/loan-application");
+        validReq.addHeader("DPoP", "proof-jwt");
+        validReq.addHeader("X-FAPI-Interaction-ID", validUuid);
+        validReq.addHeader("X-FAPI-Auth-Date", "Sat, 05 Dec 2026 12:00:00 GMT");
+        validReq.addHeader("X-FAPI-Customer-IP-Address", "192.168.1.100");
+        MockHttpServletResponse validResp = new MockHttpServletResponse();
+        assertTrue(interceptor.preHandle(validReq, validResp, securedHandler));
+        assertEquals(validUuid, validResp.getHeader("X-FAPI-Interaction-ID"));
+    }
+
+    private static HandlerMethod handlerFor(Class<?> controllerClass, String methodName) throws Exception {
+        Object instance = controllerClass.getDeclaredConstructor().newInstance();
+        Method method = controllerClass.getDeclaredMethod(methodName);
+        return new HandlerMethod(instance, method);
+    }
+
+    @DPoPSecured
+    @FAPISecured
+    static class SecuredStubController {
+        public void endpoint() {}
+    }
+
+    static class UnsecuredStubController {
+        public void endpoint() {}
+    }
+}

@@ -1,0 +1,313 @@
+openapi: "3.1.0"
+jsonSchemaDialect: "https://json-schema.org/draft/2020-12/schema"
+info:
+  title: MasruFi AI Assistant FAPI 2.0 + DPoP API
+  version: "1.0.0"
+  summary: FAPI 2.0 sender-constrained (RFC 9449 DPoP) AI loan analysis API (MSF-4 / SEC-T32).
+  description: |
+    Canonical OpenAPI 3.1.0 contract for `AIAssistantRestController` inside `COPUR/MasruFi_Framework`.
+    - Protected by `@DPoPSecured` and `@FAPISecured` plus `Fapi2AuthenticationFilter` (`RS256`/`ES256` JWS + `DPoP`).
+    - Requires `X-FAPI-Interaction-ID` (UUID) on all endpoints and `X-Idempotency-Key` on `POST` analysis requests.
+    - Emits CloudEvents 1.0 audit records via the durable transactional outbox.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: https://api.masrufi.example
+    description: MasruFi MSF AI gateway
+tags:
+  - name: AIAssistant
+    description: FAPI 2.0 + DPoP secured AI loan application analysis and audit retrieval.
+security:
+  - bearerAuth: []
+    dpopProof: []
+paths:
+  /api/v1/ai/analyze/loan-application:
+    post:
+      operationId: analyzeLoanApplication
+      tags:
+        - AIAssistant
+      summary: Perform FAPI 2.0 + DPoP secured AI risk, fraud, and Sharia compliance analysis
+      parameters:
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/FapiAuthDate"
+        - $ref: "#/components/parameters/FapiCustomerIpAddress"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ComprehensiveLoanAnalysisRequest"
+      responses:
+        "200":
+          description: AI analysis completed (or replayed idempotently within 24h).
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            X-Idempotency-Key:
+              $ref: "#/components/headers/IdempotencyKey"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComprehensiveLoanAnalysisResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/ai/analyses/{analysisId}:
+    get:
+      operationId: getAiAnalysis
+      tags:
+        - AIAssistant
+      summary: Retrieve an AI loan analysis result by analysisId (owner or SHARIA_AUDITOR)
+      parameters:
+        - $ref: "#/components/parameters/AnalysisIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: AI analysis details.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComprehensiveLoanAnalysisResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    dpopProof:
+      type: apiKey
+      in: header
+      name: DPoP
+  parameters:
+    AnalysisIdPath:
+      name: analysisId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    FapiInteractionId:
+      name: X-FAPI-Interaction-ID
+      in: header
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: X-Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    FapiAuthDate:
+      name: X-FAPI-Auth-Date
+      in: header
+      required: false
+      schema:
+        type: string
+        maxLength: 64
+    FapiCustomerIpAddress:
+      name: X-FAPI-Customer-IP-Address
+      in: header
+      required: false
+      schema:
+        type: string
+        maxLength: 64
+    Traceparent:
+      name: traceparent
+      in: header
+      required: false
+      schema:
+        type: string
+  headers:
+    FapiInteractionId:
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      schema:
+        type: string
+    Traceparent:
+      schema:
+        type: string
+  responses:
+    BadRequest:
+      description: Invalid FAPI header, missing idempotency key, or validation error.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Unauthorized:
+      description: Missing, invalid, or unbound Bearer/DPoP credential.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Forbidden:
+      description: Caller lacks required role or ownership authority.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    NotFound:
+      description: AI analysis resource not found.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Conflict:
+      description: Idempotency-Key reused with different payload fingerprint.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+  schemas:
+    ProblemDetails:
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - title
+        - status
+        - code
+        - detail
+        - instance
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          type: string
+        detail:
+          type: string
+        instance:
+          type: string
+        fapiInteractionId:
+          type: [string, "null"]
+    ComprehensiveLoanAnalysisRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - loanApplicationId
+        - analysisType
+        - includeRiskAssessment
+        - includeFraudDetection
+        - includeComplianceCheck
+        - customerData
+        - loanData
+      properties:
+        loanApplicationId:
+          type: string
+        analysisType:
+          type: string
+        includeRiskAssessment:
+          type: boolean
+        includeFraudDetection:
+          type: boolean
+        includeComplianceCheck:
+          type: boolean
+        customerData:
+          $ref: "#/components/schemas/CustomerFinancialProfile"
+        loanData:
+          $ref: "#/components/schemas/LoanRequestProfile"
+    CustomerFinancialProfile:
+      type: object
+      additionalProperties: false
+      required:
+        - creditScore
+        - annualIncome
+        - debtToIncomeRatio
+        - employmentHistory
+        - homeOwnership
+      properties:
+        creditScore:
+          type: integer
+        annualIncome:
+          type: number
+        debtToIncomeRatio:
+          type: number
+        employmentHistory:
+          type: integer
+        homeOwnership:
+          type: string
+    LoanRequestProfile:
+      type: object
+      additionalProperties: false
+      required:
+        - requestedAmount
+        - loanPurpose
+        - loanTerm
+        - interestRate
+      properties:
+        requestedAmount:
+          type: number
+        loanPurpose:
+          type: string
+        loanTerm:
+          type: integer
+        interestRate:
+          type: number
+    ComprehensiveLoanAnalysisResult:
+      type: object
+      additionalProperties: false
+      required:
+        - analysisId
+        - loanApplicationId
+        - analysisDate
+        - overallRecommendation
+        - confidence
+        - recommendations
+        - mlModelInfo
+      properties:
+        analysisId:
+          type: string
+        loanApplicationId:
+          type: string
+        analysisDate:
+          type: string
+          format: date-time
+        overallRecommendation:
+          type: string
+        confidence:
+          type: number
+        riskAssessment:
+          type: [object, "null"]
+        fraudDetection:
+          type: [object, "null"]
+        complianceCheck:
+          type: [object, "null"]
+        recommendations:
+          type: object
+        mlModelInfo:
+          type: object

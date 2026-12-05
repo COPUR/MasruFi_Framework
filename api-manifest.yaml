@@ -7,6 +7,7 @@ repository: COPUR/MasruFi_Framework
 kaneoCards:
   - MSF-15
   - LN-19
+  - MSF-4
 interfaces:
   - id: msf-murabaha-api
     type: openapi
@@ -14,6 +15,13 @@ interfaces:
     version: "1.0.0"
     exposure: partner
     path: docs/contracts/openapi/msf-murabaha-v1.yaml
+    aspCatalogRef: pending-asp-registration
+  - id: msf-ai-assistant-api
+    type: openapi
+    specVersion: "3.1.0"
+    version: "1.0.0"
+    exposure: internal
+    path: docs/contracts/openapi/msf-ai-assistant-v1.yaml
     aspCatalogRef: pending-asp-registration
   - id: msf-murabaha-events
     type: asyncapi

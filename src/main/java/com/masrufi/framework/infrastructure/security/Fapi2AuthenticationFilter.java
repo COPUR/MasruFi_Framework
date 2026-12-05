@@ -38,7 +38,7 @@ public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String uri = request.getRequestURI();
-        return uri == null || !uri.startsWith("/api/v1/msf/");
+        return uri == null || (!uri.startsWith("/api/v1/msf/") && !uri.startsWith("/api/v1/ai/"));
     }
 
     @Override
@@ -51,13 +51,14 @@ public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
         String dpopHeader = request.getHeader("DPoP");
         String fapiId = request.getHeader("X-FAPI-Interaction-ID");
 
-        if (authHeader == null || !authHeader.startsWith("Bearer ") || authHeader.length() <= 7) {
+        String token = extractAccessToken(authHeader);
+        if (token == null) {
             writeProblem(
                 response,
                 HttpStatus.UNAUTHORIZED,
                 "missing_bearer_token",
                 "Unauthorized",
-                "Missing or invalid Bearer Authorization header",
+                "Missing or invalid Bearer/DPoP Authorization header",
                 request.getRequestURI(),
                 fapiId
             );
@@ -76,7 +77,6 @@ public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
-        String token = authHeader.substring(7).trim();
         VerifiedAccessToken accessToken;
         try {
             accessToken = verifier.verifyBearerJwt(token);
@@ -138,6 +138,21 @@ public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
         } finally {
             SecurityContextHolder.clearContext();
         }
+    }
+
+    private static String extractAccessToken(String authHeader) {
+        if (authHeader == null) {
+            return null;
+        }
+        if (authHeader.startsWith("Bearer ")) {
+            String trimmed = authHeader.substring(7).trim();
+            return trimmed.isEmpty() ? null : trimmed;
+        }
+        if (authHeader.startsWith("DPoP ")) {
+            String trimmed = authHeader.substring(5).trim();
+            return trimmed.isEmpty() ? null : trimmed;
+        }
+        return null;
     }
 
     private static String resolveCanonicalRequestUri(HttpServletRequest request) {

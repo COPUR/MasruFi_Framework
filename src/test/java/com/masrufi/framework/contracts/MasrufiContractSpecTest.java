@@ -66,5 +66,13 @@ class MasrufiContractSpecTest {
         for (JsonNode iface : manifest.path("interfaces")) {
             assertTrue(Files.exists(Path.of(iface.path("path").asText())));
         }
+
+        Path aiOpenApiPath = Path.of("docs/contracts/openapi/msf-ai-assistant-v1.yaml");
+        String aiOpenApiRaw = Files.readString(aiOpenApiPath);
+        assertFalse(aiOpenApiRaw.contains("nullable: true"), "AI OpenAPI 3.1 must not use nullable: true");
+        JsonNode aiOpenApi = yamlMapper.readTree(aiOpenApiRaw);
+        assertEquals("3.1.0", aiOpenApi.path("openapi").asText());
+        assertNotNull(aiOpenApi.path("paths").get("/api/v1/ai/analyze/loan-application"));
+        assertNotNull(aiOpenApi.path("paths").get("/api/v1/ai/analyses/{analysisId}"));
     }
 }
