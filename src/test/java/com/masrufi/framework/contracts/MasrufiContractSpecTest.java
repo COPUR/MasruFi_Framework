@@ -85,5 +85,27 @@ class MasrufiContractSpecTest {
         assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans"));
         assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans/{loanId}"));
         assertNotNull(loansOpenApi.path("paths").get("/api/v1/loans/{loanId}/payments"));
+
+        Path auditAsyncApiPath = Path.of("docs/contracts/asyncapi/msf-security-audit-events-v1.yaml");
+        assertTrue(Files.exists(auditAsyncApiPath));
+        JsonNode auditAsyncApi = yamlMapper.readTree(Files.readString(auditAsyncApiPath));
+        assertEquals("3.0.0", auditAsyncApi.path("asyncapi").asText());
+        assertEquals(
+            "amanahfi.islamic.events",
+            auditAsyncApi.path("channels").path("amanahfiIslamicEvents").path("address").asText()
+        );
+        JsonNode auditSchemas = auditAsyncApi.path("components").path("schemas");
+        for (String schemaName : new String[] {
+            "CloudEventsHeaders",
+            "SecurityAuditPayload",
+            "SecurityViolationPayload"
+        }) {
+            JsonNode schema = auditSchemas.path(schemaName);
+            assertFalse(schema.isMissingNode(), "Missing security audit schema " + schemaName);
+            assertFalse(
+                schema.path("additionalProperties").asBoolean(true),
+                schemaName + " must set additionalProperties: false"
+            );
+        }
     }
 }

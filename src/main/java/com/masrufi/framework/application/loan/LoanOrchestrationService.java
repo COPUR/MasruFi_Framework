@@ -8,6 +8,7 @@ import com.masrufi.framework.api.loan.LoanDtos.LoanSummaryResponse;
 import com.masrufi.framework.api.loan.LoanDtos.MoneyDto;
 import com.masrufi.framework.api.loan.LoanDtos.PaymentAllocationDto;
 import com.masrufi.framework.api.loan.LoanDtos.ProcessLoanPaymentRequest;
+import com.masrufi.framework.application.audit.AuditService;
 import com.masrufi.framework.application.murabaha.IdempotencyRepositoryPort;
 import com.masrufi.framework.application.murabaha.IdempotencyStore;
 import com.masrufi.framework.application.murabaha.MurabahaJourneyService;
@@ -55,6 +56,7 @@ public class LoanOrchestrationService {
 
     private final LoanService loanService;
     private final OutboxPublishPort outboxPublisher;
+    private final AuditService auditService;
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final IdempotencyStore idempotencyStore;
@@ -64,6 +66,7 @@ public class LoanOrchestrationService {
         LoanService loanService,
         IdempotencyRepositoryPort idempotencyRepository,
         OutboxPublishPort outboxPublisher,
+        AuditService auditService,
         ObjectMapper objectMapper,
         ObjectProvider<Clock> clockProvider
     ) {
@@ -71,6 +74,7 @@ public class LoanOrchestrationService {
             loanService,
             idempotencyRepository,
             outboxPublisher,
+            auditService,
             objectMapper,
             clockProvider.getIfAvailable(Clock::systemUTC)
         );
@@ -83,8 +87,27 @@ public class LoanOrchestrationService {
         ObjectMapper objectMapper,
         Clock clock
     ) {
+        this(
+            loanService,
+            idempotencyRepository,
+            outboxPublisher,
+            AuditService.inMemoryBacked(outboxPublisher, objectMapper, clock),
+            objectMapper,
+            clock
+        );
+    }
+
+    public LoanOrchestrationService(
+        LoanService loanService,
+        IdempotencyRepositoryPort idempotencyRepository,
+        OutboxPublishPort outboxPublisher,
+        AuditService auditService,
+        ObjectMapper objectMapper,
+        Clock clock
+    ) {
         this.loanService = Objects.requireNonNull(loanService, "loanService must not be null");
         this.outboxPublisher = Objects.requireNonNull(outboxPublisher, "outboxPublisher must not be null");
+        this.auditService = Objects.requireNonNull(auditService, "auditService must not be null");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.idempotencyStore = new IdempotencyStore(
@@ -359,16 +382,27 @@ public class LoanOrchestrationService {
         String traceparent,
         Instant occurredAt
     ) {
-        Map<String, Object> auditPayload = new LinkedHashMap<>();
-        auditPayload.put("eventId", "aud-" + UUID.randomUUID());
-        auditPayload.put("entityId", subjectEntityId);
-        auditPayload.put("actorId", principalId);
-        auditPayload.put("action", action);
-        auditPayload.put("fapiInteractionId", fapiInteractionId);
-        auditPayload.put("fapiAuthDatePresent", fapiAuthDate != null && !fapiAuthDate.isBlank());
-        auditPayload.put("customerIpPresent", customerIpAddress != null && !customerIpAddress.isBlank());
-        auditPayload.put("occurredAt", occurredAt.toString());
-        publishOutbox(EVENT_LOAN_AUDIT, subjectEntityId, traceparent, occurredAt, auditPayload);
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("fapiAuthDatePresent", fapiAuthDate != null && !fapiAuthDate.isBlank());
+        extra.put("customerIpPresent", customerIpAddress != null && !customerIpAddress.isBlank());
+        String outcome = "LOAN_REPAYMENT_DENIED".equals(action)
+            ? AuditService.OUTCOME_DENIED
+            : AuditService.OUTCOME_ALLOWED;
+        auditService.recordUnifiedAudit(
+            EVENT_LOAN_AUDIT,
+            EVENT_SOURCE,
+            LOAN_GATEWAY_MANDATE_REF,
+            action,
+            subjectEntityId,
+            principalId,
+            customerIpAddress,
+            fapiInteractionId,
+            null,
+            traceparent,
+            outcome,
+            "Loan operation: " + action,
+            extra
+        );
     }
 
     private void publishOutbox(

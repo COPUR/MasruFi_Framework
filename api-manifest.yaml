@@ -9,6 +9,7 @@ kaneoCards:
   - LN-19
   - MSF-4
   - MSF-5
+  - MSF-7
 interfaces:
   - id: msf-murabaha-api
     type: openapi
@@ -38,4 +39,12 @@ interfaces:
     exposure: internal
     channel: amanahfi.islamic.events
     path: docs/contracts/asyncapi/msf-murabaha-events-v1.yaml
+    aspCatalogRef: pending-asp-registration
+  - id: msf-security-audit-events
+    type: asyncapi
+    specVersion: "3.0.0"
+    version: "1.0.0"
+    exposure: internal
+    channel: amanahfi.islamic.events
+    path: docs/contracts/asyncapi/msf-security-audit-events-v1.yaml
     aspCatalogRef: pending-asp-registration
