@@ -173,14 +173,43 @@ public class AIAssistantApplicationService {
         String principalId,
         boolean shariaAuditor
     ) {
+        return getAnalysis(analysisId, principalId, shariaAuditor, null, null, null);
+    }
+
+    public ComprehensiveLoanAnalysisResult getAnalysis(
+        String analysisId,
+        String principalId,
+        boolean shariaAuditor,
+        String fapiInteractionId,
+        String customerIpAddress,
+        String traceparent
+    ) {
         StoredAnalysis stored = analyses.get(analysisId);
         if (stored == null) {
             throw new AiAnalysisNotFoundException("AI analysis not found: " + analysisId);
         }
+        String validTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
         if (!shariaAuditor && !Objects.equals(principalId, stored.ownerPrincipal())) {
+            auditService.logSecurityViolation(
+                "AI_ACCESS_DENIED",
+                "Actor lacks ownership or auditor authority for analysis: " + analysisId,
+                principalId,
+                customerIpAddress,
+                fapiInteractionId,
+                null,
+                validTraceparent
+            );
             LOGGER.warn("AI_ACCESS_DENIED analysisId={} principalId={}", analysisId, principalId);
             throw new MandateViolationException("Caller is not authorized to access analysis: " + analysisId);
         }
+        auditService.logDataAccess(
+            "AI_ANALYSIS_READ",
+            analysisId,
+            principalId,
+            customerIpAddress,
+            fapiInteractionId,
+            validTraceparent
+        );
         return stored.result();
     }
 

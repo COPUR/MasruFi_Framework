@@ -81,6 +81,7 @@ components:
         - outcome
         - fapiInteractionId
         - ipPresent
+        - detailSummary
         - occurredAt
       properties:
         eventId:
@@ -110,6 +111,10 @@ components:
           type: [string, "null"]
         detailSummary:
           type: string
+          maxLength: 512
+        metadata:
+          type: object
+          additionalProperties: true
         occurredAt:
           type: string
           format: date-time

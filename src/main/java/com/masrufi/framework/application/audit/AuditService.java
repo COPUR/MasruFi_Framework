@@ -250,6 +250,18 @@ public class AuditService {
         String ipAddress,
         String fiapiId
     ) {
+        logDataAccess(operation, entityId, userId, ipAddress, fiapiId, null);
+    }
+
+    @Transactional
+    public void logDataAccess(
+        String operation,
+        String entityId,
+        String userId,
+        String ipAddress,
+        String fiapiId,
+        String traceparent
+    ) {
         String safeOp = sanitizeNonBlank(operation, "DATA_ACCESS", MAX_EVENT_TYPE_LEN);
         recordUnifiedAudit(
             EVENT_SECURITY_AUDIT,
@@ -261,7 +273,7 @@ public class AuditService {
             ipAddress,
             fiapiId,
             null,
-            null,
+            traceparent,
             OUTCOME_ALLOWED,
             "Data access operation: " + safeOp,
             Map.of()
@@ -311,12 +323,20 @@ public class AuditService {
         if (safeUserAgent != null) {
             payload.put("userAgent", safeUserAgent);
         }
+        payload.put("detailSummary", safeDetail);
         if (extraFields != null && !extraFields.isEmpty()) {
+            Map<String, Object> sanitizedMetadata = new LinkedHashMap<>();
             extraFields.forEach((k, v) -> {
-                if (k != null && v != null) {
-                    payload.put(k, v instanceof String str ? sanitize(str, MAX_DETAIL_LEN) : v);
+                if (k != null && !k.isBlank() && v != null) {
+                    sanitizedMetadata.put(
+                        sanitize(k, 64),
+                        v instanceof String str ? sanitize(str, MAX_DETAIL_LEN) : v
+                    );
                 }
             });
+            if (!sanitizedMetadata.isEmpty()) {
+                payload.put("metadata", sanitizedMetadata);
+            }
         }
         payload.put("occurredAt", now.toString());
 
@@ -400,10 +420,26 @@ public class AuditService {
     private String serializeMetadata(Map<String, Object> payload) {
         try {
             String json = objectMapper.writeValueAsString(payload);
-            if (json.length() > MAX_METADATA_JSON_LEN) {
-                return json.substring(0, MAX_METADATA_JSON_LEN);
+            if (json.length() <= MAX_METADATA_JSON_LEN) {
+                return json;
             }
-            return json;
+            Map<String, Object> trimmed = new LinkedHashMap<>(payload);
+            if (trimmed.containsKey("metadata")) {
+                trimmed.put("metadata", Map.of("_truncated", true));
+                String compact = objectMapper.writeValueAsString(trimmed);
+                if (compact.length() <= MAX_METADATA_JSON_LEN) {
+                    return compact;
+                }
+            }
+            Object detailObj = trimmed.get("detailSummary");
+            if (detailObj instanceof String detailStr && detailStr.length() > 128) {
+                trimmed.put("detailSummary", detailStr.substring(0, 128));
+                String compact = objectMapper.writeValueAsString(trimmed);
+                if (compact.length() <= MAX_METADATA_JSON_LEN) {
+                    return compact;
+                }
+            }
+            return objectMapper.writeValueAsString(Map.of("_truncated", true));
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Failed to serialize security audit metadata", ex);
         }

@@ -76,6 +76,7 @@ public class AIAssistantRestController {
         Authentication authentication,
         @PathVariable("analysisId") String analysisId,
         @RequestHeader("X-FAPI-Interaction-ID") @NotNull String fapiInteractionId,
+        @RequestHeader(value = "X-FAPI-Customer-IP-Address", required = false) String customerIpAddress,
         @RequestHeader(value = "traceparent", required = false) String traceparent
     ) {
         String resolvedTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
@@ -84,7 +85,10 @@ public class AIAssistantRestController {
         AiAssistantDtos.ComprehensiveLoanAnalysisResult result = aiAssistantService.getAnalysis(
             analysisId,
             authentication.getName(),
-            shariaAuditor
+            shariaAuditor,
+            fapiInteractionId,
+            customerIpAddress,
+            resolvedTraceparent
         );
         return ResponseEntity.ok()
             .headers(correlationHeaders(fapiInteractionId, resolvedTraceparent))

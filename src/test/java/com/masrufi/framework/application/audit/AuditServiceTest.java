@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masrufi.framework.application.murabaha.MurabahaOutboxEvent;
 import com.masrufi.framework.application.murabaha.OutboxPublishPort;
@@ -21,7 +22,9 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -124,6 +127,39 @@ class AuditServiceTest {
         for (MurabahaOutboxEvent ev : outbox.events) {
             assertFalse(ev.payloadJson().contains(rawIp));
             assertEquals("1.0", ev.ceSpecVersion());
+        }
+
+        // Oversized metadata always produces valid JSON <= 4000 chars with _truncated marker
+        Map<String, Object> oversizedMeta = new LinkedHashMap<>();
+        for (int i = 0; i < 20; i++) {
+            oversizedMeta.put("key" + i, "M".repeat(450));
+        }
+        SecurityAuditLogRecord truncatedRecord = auditService.recordUnifiedAudit(
+            AuditService.EVENT_SECURITY_AUDIT,
+            AuditService.DEFAULT_SOURCE,
+            AuditService.DEFAULT_MANDATE_REF,
+            "OVERFLOW_CHECK",
+            "entity-overflow-1",
+            "officer-1",
+            rawIp,
+            fapiId,
+            "MasruFiClient/1.0",
+            null,
+            AuditService.OUTCOME_ALLOWED,
+            "Oversized metadata test",
+            oversizedMeta
+        );
+        assertTrue(truncatedRecord.metadataJson().length() <= 4000);
+        JsonNode parsedOverflow = assertDoesNotThrowParse(truncatedRecord.metadataJson());
+        assertTrue(parsedOverflow.path("metadata").path("_truncated").asBoolean(false));
+        assertEquals("Oversized metadata test", parsedOverflow.path("detailSummary").asText());
+    }
+
+    private static JsonNode assertDoesNotThrowParse(String json) {
+        try {
+            return new ObjectMapper().readTree(json);
+        } catch (Exception ex) {
+            throw new AssertionError("Expected valid JSON <= 4000 chars, got: " + ex.getMessage(), ex);
         }
     }
 

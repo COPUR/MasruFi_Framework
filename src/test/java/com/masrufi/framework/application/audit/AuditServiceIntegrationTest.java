@@ -4,13 +4,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.masrufi.framework.api.ai.AiAssistantDtos.ComprehensiveLoanAnalysisRequest;
+import com.masrufi.framework.api.ai.AiAssistantDtos.ComprehensiveLoanAnalysisResult;
+import com.masrufi.framework.api.ai.AiAssistantDtos.CustomerFinancialProfile;
+import com.masrufi.framework.api.ai.AiAssistantDtos.LoanRequestProfile;
 import com.masrufi.framework.api.loan.LoanDtos.CreateLoanRequest;
 import com.masrufi.framework.api.loan.LoanDtos.LoanAssetDto;
 import com.masrufi.framework.api.loan.LoanDtos.LoanSummaryResponse;
 import com.masrufi.framework.api.loan.LoanDtos.ProcessLoanPaymentRequest;
+import com.masrufi.framework.application.ai.AIAssistantApplicationService;
 import com.masrufi.framework.application.loan.LoanOrchestrationService;
 import com.masrufi.framework.application.murabaha.OutboxPublishPort;
 import com.masrufi.framework.application.service.UnauthorizedLoanAccessException;
+import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -18,6 +24,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
 class AuditServiceIntegrationTest {
@@ -32,7 +39,13 @@ class AuditServiceIntegrationTest {
     private LoanOrchestrationService loanOrchestrationService;
 
     @Autowired
+    private AIAssistantApplicationService aiAssistantService;
+
+    @Autowired
     private OutboxPublishPort outboxPublisher;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     @Test
     void persistsAuditRecordsAcrossFlywaySchemaIndexedQueriesAndUnifiedServices() {
@@ -110,5 +123,75 @@ class AuditServiceIntegrationTest {
                 && AuditService.OUTCOME_DENIED.equals(r.outcome())));
         assertTrue(outboxPublisher.findByCaseId(violationType).stream()
             .anyMatch(e -> AuditService.EVENT_SECURITY_VIOLATION.equals(e.ceType())));
+
+        // Allowed Loan reads + Loan GET BOLA refusal
+        loanOrchestrationService.getLoan(
+            created.loanId(),
+            "borrower-audit-1",
+            false,
+            fapiId,
+            null,
+            rawIp,
+            traceparent
+        );
+        assertTrue(auditLogRepository.findByActorId("borrower-audit-1").stream()
+            .anyMatch(r -> "LOAN_ACCESSED".equals(r.eventType()) && created.loanId().equals(r.entityId())));
+
+        // Loan GET BOLA refusal inside an outer rollback-only tx still commits via REQUIRES_NEW
+        String loanReadAttacker = "loan-read-attacker-" + UUID.randomUUID().toString().substring(0, 6);
+        transactionTemplate.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            try {
+                loanOrchestrationService.getLoan(
+                    created.loanId(),
+                    loanReadAttacker,
+                    false,
+                    fapiId,
+                    null,
+                    rawIp,
+                    traceparent
+                );
+            } catch (UnauthorizedLoanAccessException ignored) {
+                // expected
+            }
+        });
+        assertTrue(auditLogRepository.findByActorId(loanReadAttacker).stream()
+            .anyMatch(r -> "LOAN_ACCESS_DENIED".equals(r.eventType())
+                && AuditService.OUTCOME_DENIED.equals(r.outcome())));
+
+        // Allowed AI read + AI GET BOLA refusal
+        String aiOwner = "ai-owner-" + UUID.randomUUID().toString().substring(0, 6);
+        ComprehensiveLoanAnalysisResult aiResult = aiAssistantService.analyzeLoanApplication(
+            "ai-audit-idem-" + UUID.randomUUID(),
+            fapiId,
+            traceparent,
+            aiOwner,
+            rawIp,
+            new ComprehensiveLoanAnalysisRequest(
+                "LOAN-AI-AUDIT-1",
+                "COMPREHENSIVE",
+                true,
+                true,
+                true,
+                new CustomerFinancialProfile(760, new BigDecimal("120000.00"), new BigDecimal("0.30"), 36, "OWN"),
+                new LoanRequestProfile(new BigDecimal("40000.00"), "HOME_EQUIPMENT", 24, new BigDecimal("4.50"))
+            )
+        );
+        aiAssistantService.getAnalysis(aiResult.analysisId(), aiOwner, false, fapiId, rawIp, traceparent);
+        assertTrue(auditLogRepository.findByActorId(aiOwner).stream()
+            .anyMatch(r -> "AI_ANALYSIS_READ".equals(r.eventType()) && aiResult.analysisId().equals(r.entityId())));
+
+        String aiAttacker = "ai-attacker-" + UUID.randomUUID().toString().substring(0, 6);
+        try {
+            aiAssistantService.getAnalysis(aiResult.analysisId(), aiAttacker, false, fapiId, rawIp, traceparent);
+        } catch (MandateViolationException ignored) {
+            // expected
+        }
+        assertTrue(auditLogRepository.findByActorId(aiAttacker).stream()
+            .anyMatch(r -> "AI_ACCESS_DENIED".equals(r.eventType())
+                && AuditService.OUTCOME_DENIED.equals(r.outcome())));
+        assertTrue(outboxPublisher.findByCaseId("AI_ACCESS_DENIED").stream()
+            .anyMatch(e -> AuditService.EVENT_SECURITY_VIOLATION.equals(e.ceType())
+                && e.payloadJson().contains(aiAttacker)));
     }
 }

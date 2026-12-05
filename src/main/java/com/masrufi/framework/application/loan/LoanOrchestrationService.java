@@ -208,19 +208,30 @@ public class LoanOrchestrationService {
         String traceparent
     ) {
         String validTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
-        LoanSummary summary = loanService.getLoan(loanId, principalId, privilegedRole, fapiInteractionId);
-        LoanSummaryResponse response = LoanSummaryResponse.from(summary);
-        emitAuditEvent(
-            "LOAN_ACCESSED",
-            response.loanId(),
-            principalId,
-            fapiInteractionId,
-            fapiAuthDate,
-            customerIpAddress,
-            validTraceparent,
-            clock.instant()
-        );
-        return response;
+        try {
+            LoanSummary summary = loanService.getLoan(loanId, principalId, privilegedRole, fapiInteractionId);
+            LoanSummaryResponse response = LoanSummaryResponse.from(summary);
+            auditService.logDataAccess(
+                "LOAN_ACCESSED",
+                response.loanId(),
+                principalId,
+                customerIpAddress,
+                fapiInteractionId,
+                validTraceparent
+            );
+            return response;
+        } catch (UnauthorizedLoanAccessException ex) {
+            auditService.logSecurityViolation(
+                "LOAN_ACCESS_DENIED",
+                "Unauthorized loan access on " + loanId + ": " + ex.getMessage(),
+                principalId,
+                customerIpAddress,
+                fapiInteractionId,
+                null,
+                validTraceparent
+            );
+            throw ex;
+        }
     }
 
     @Transactional
@@ -234,24 +245,36 @@ public class LoanOrchestrationService {
         String traceparent
     ) {
         String validTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
-        List<LoanSummaryResponse> loans = loanService.getLoansByBorrower(
-            borrowerId,
-            principalId,
-            privilegedRole,
-            fapiInteractionId
-        ).stream().map(LoanSummaryResponse::from).toList();
+        String trimmedBorrowerId = borrowerId == null ? "unknown" : borrowerId.trim();
+        try {
+            List<LoanSummaryResponse> loans = loanService.getLoansByBorrower(
+                borrowerId,
+                principalId,
+                privilegedRole,
+                fapiInteractionId
+            ).stream().map(LoanSummaryResponse::from).toList();
 
-        emitAuditEvent(
-            "BORROWER_LOANS_LISTED",
-            borrowerId.trim(),
-            principalId,
-            fapiInteractionId,
-            fapiAuthDate,
-            customerIpAddress,
-            validTraceparent,
-            clock.instant()
-        );
-        return loans;
+            auditService.logDataAccess(
+                "BORROWER_LOANS_LISTED",
+                trimmedBorrowerId,
+                principalId,
+                customerIpAddress,
+                fapiInteractionId,
+                validTraceparent
+            );
+            return loans;
+        } catch (UnauthorizedLoanAccessException ex) {
+            auditService.logSecurityViolation(
+                "LOAN_ACCESS_DENIED",
+                "Unauthorized borrower loan list on " + trimmedBorrowerId + ": " + ex.getMessage(),
+                principalId,
+                customerIpAddress,
+                fapiInteractionId,
+                null,
+                validTraceparent
+            );
+            throw ex;
+        }
     }
 
     @Transactional(noRollbackFor = UnauthorizedLoanAccessException.class)
