@@ -2,8 +2,8 @@ asyncapi: "3.0.0"
 info:
   title: MasruFi MSF-J1 Murabaha Financing Events
   version: "1.0.0"
-  summary: Bounded-context CloudEvents 1.0 outbox stream for the MSF-J1 Murabaha financing journey.
   description: |
+    Bounded-context CloudEvents 1.0 outbox stream for the MSF-J1 Murabaha financing journey.
     All MSF-J1 state transitions and decisions are published through the MasruFi transactional outbox onto
     `amanahfi.islamic.events` (partitioned by `caseId`) with mandatory CloudEvents 1.0 headers (`ce_id`,
     `ce_type`, `ce_specversion`, `ce_source`, `ce_time`, `traceparent`, `mandateid`). Zero cross-family coupling.

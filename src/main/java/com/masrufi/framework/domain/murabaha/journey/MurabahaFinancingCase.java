@@ -32,6 +32,7 @@ public class MurabahaFinancingCase {
     private Instant signedAt;
     private boolean humanSignatureRecorded;
     private List<MurabahaInstallment> installments = List.of();
+    private long version;
 
     private MurabahaFinancingCase(
         String caseId,
@@ -93,6 +94,53 @@ public class MurabahaFinancingCase {
             installmentCount,
             shariaRuleVersion
         );
+    }
+
+    public static MurabahaFinancingCase rehydrate(
+        String caseId,
+        String mandateId,
+        String customerId,
+        String assetCategory,
+        String assetDescription,
+        String supplierRef,
+        long costPriceMinor,
+        long markupMinor,
+        String currency,
+        int installmentCount,
+        String shariaRuleVersion,
+        MurabahaCaseStatus status,
+        List<String> screeningNotes,
+        String assetAcquisitionRef,
+        String humanSignerId,
+        String signatureReference,
+        Instant signedAt,
+        boolean humanSignatureRecorded,
+        List<MurabahaInstallment> installments,
+        long version
+    ) {
+        MurabahaFinancingCase financingCase = new MurabahaFinancingCase(
+            caseId,
+            mandateId,
+            customerId,
+            assetCategory,
+            assetDescription,
+            supplierRef,
+            costPriceMinor,
+            markupMinor,
+            currency,
+            installmentCount,
+            shariaRuleVersion
+        );
+        financingCase.status = Objects.requireNonNull(status, "status must not be null");
+        financingCase.screeningNotes = screeningNotes == null ? List.of() : List.copyOf(screeningNotes);
+        financingCase.assetAcquisitionRef = assetAcquisitionRef;
+        financingCase.humanSignerId = humanSignerId;
+        financingCase.signatureReference = signatureReference;
+        financingCase.signedAt = signedAt;
+        financingCase.humanSignatureRecorded = humanSignatureRecorded;
+        financingCase.installments = installments == null ? List.of() : List.copyOf(installments);
+        financingCase.version = version;
+        return financingCase;
     }
 
     public ShariaScreeningResult screen(
@@ -259,6 +307,10 @@ public class MurabahaFinancingCase {
 
     public List<MurabahaInstallment> getInstallments() {
         return installments;
+    }
+
+    public long getVersion() {
+        return version;
     }
 
     private static String requireNonBlank(String value, String field) {

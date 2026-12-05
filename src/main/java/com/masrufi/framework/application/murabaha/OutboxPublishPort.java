@@ -1,6 +1,7 @@
 package com.masrufi.framework.application.murabaha;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 
 public interface OutboxPublishPort {
@@ -12,4 +13,6 @@ public interface OutboxPublishPort {
     List<MurabahaOutboxEvent> findByCaseId(String caseId);
 
     List<MurabahaOutboxEvent> findAll();
+
+    List<MurabahaOutboxEvent> findByMandateIds(Collection<String> mandateIds);
 }

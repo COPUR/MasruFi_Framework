@@ -167,4 +167,66 @@ class MurabahaJourneyDomainTest {
         assertEquals(LocalDate.of(2027, 3, 1), schedule.get(2).dueDate());
         assertEquals(MurabahaCaseStatus.SCHEDULE_ACTIVE, financingCase.getStatus());
     }
+
+    @Test
+    void mandateResetsDailyUsageAtUtcMidnightAndRuleSetHandlesLargeMarkupWithoutOverflow() {
+        AgentMandate mandate = new AgentMandate(
+            "mnd-rollover",
+            "agent-msf-1",
+            "cust-101",
+            Set.of("msf:murabaha:request"),
+            100_000L,
+            100_000L,
+            "AED",
+            Set.of("EQUIPMENT"),
+            Instant.parse("2026-12-10T00:00:00Z")
+        );
+
+        Instant day1 = Instant.parse("2026-12-05T23:59:59Z");
+        mandate.authorizeAndRecordUsage("msf:murabaha:request", "cust-101", "EQUIPMENT", 90_000L, "AED", day1);
+        assertEquals(90_000L, mandate.getConsumedDailyMinor());
+
+        assertThrows(MandateViolationException.class, () ->
+            mandate.authorizeAndRecordUsage("msf:murabaha:request", "cust-101", "EQUIPMENT", 20_000L, "AED", day1));
+
+        Instant day2 = Instant.parse("2026-12-06T00:00:00Z");
+        mandate.authorizeAndRecordUsage("msf:murabaha:request", "cust-101", "EQUIPMENT", 80_000L, "AED", day2);
+        assertEquals(80_000L, mandate.getConsumedDailyMinor());
+
+        ShariaBoardRuleSet ruleSet = new ShariaBoardRuleSet(
+            "SB-MUR-2026.1",
+            "MURABAHA",
+            ShariaBoardRuleSet.BoardApprovalStatus.APPROVED,
+            "MSF-Board",
+            Instant.parse("2026-01-01T00:00:00Z"),
+            2500,
+            Set.of("EQUIPMENT"),
+            Set.of("GAMBLING"),
+            true,
+            true,
+            true
+        );
+        // 1.5e15 * 10_000 overflows signed int64, must succeed cleanly using BigInteger (1500 bps <= 2500 bps)
+        ShariaScreeningResult hugeOk = ruleSet.evaluate(
+            "EQUIPMENT",
+            "Grid Battery Bank",
+            1_000_000_000_000_000L,
+            150_000_000_000_000L,
+            true,
+            true,
+            day2
+        );
+        assertTrue(hugeOk.approved());
+
+        ShariaScreeningResult hugeTooHigh = ruleSet.evaluate(
+            "EQUIPMENT",
+            "Grid Battery Bank",
+            1_000_000_000_000_000L,
+            300_000_000_000_000L,
+            true,
+            true,
+            day2
+        );
+        assertFalse(hugeTooHigh.approved());
+    }
 }

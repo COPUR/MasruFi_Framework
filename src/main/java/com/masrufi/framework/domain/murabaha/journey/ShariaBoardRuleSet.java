@@ -1,5 +1,6 @@
 package com.masrufi.framework.domain.murabaha.journey;
 
+import java.math.BigInteger;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -65,8 +66,10 @@ public record ShariaBoardRuleSet(
         if (requireFixedNonCompoundingPrice && !fixedNonCompoundingPrice) {
             failures.add("Murabaha price must be fixed and non-compounding");
         }
-        long markupBps = Math.multiplyExact(markupMinor, 10_000L) / costPriceMinor;
-        if (markupBps > maxMarkupBps) {
+        BigInteger markupBps = BigInteger.valueOf(markupMinor)
+            .multiply(BigInteger.valueOf(10_000L))
+            .divide(BigInteger.valueOf(costPriceMinor));
+        if (markupBps.compareTo(BigInteger.valueOf(maxMarkupBps)) > 0) {
             failures.add("Markup exceeds Sharia board maxMarkupBps=" + maxMarkupBps);
         }
 

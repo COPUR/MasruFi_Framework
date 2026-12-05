@@ -1,17 +1,14 @@
 package com.masrufi.framework.infrastructure.security;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masrufi.framework.api.murabaha.MurabahaProblemDetails;
+import com.masrufi.framework.infrastructure.security.Fapi2JwsVerifier.VerifiedAccessToken;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -23,16 +20,19 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Fail-closed FAPI2 Bearer + DPoP + X-FAPI-Interaction-ID authentication filter for /api/v1/msf/**.
+ * Fail-closed FAPI 2.0 Bearer JWS + RFC 9449 DPoP + X-FAPI-Interaction-ID authentication filter
+ * protecting /api/v1/msf/**.
  */
 public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
 
     private static final String PROBLEM_BASE = "https://problems.masrufi.example/msf/";
 
     private final ObjectMapper objectMapper;
+    private final Fapi2JwsVerifier verifier;
 
-    public Fapi2AuthenticationFilter(ObjectMapper objectMapper) {
+    public Fapi2AuthenticationFilter(ObjectMapper objectMapper, Fapi2JwsVerifier verifier) {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
+        this.verifier = Objects.requireNonNull(verifier, "verifier must not be null");
     }
 
     @Override
@@ -63,18 +63,54 @@ public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
             );
             return;
         }
-        if (dpopHeader == null || !isValidJwtStructure(dpopHeader)) {
+        if (dpopHeader == null || dpopHeader.isBlank()) {
             writeProblem(
                 response,
                 HttpStatus.UNAUTHORIZED,
                 "invalid_dpop_proof",
                 "Unauthorized",
-                "Missing or malformed DPoP proof header",
+                "Missing DPoP proof header",
                 request.getRequestURI(),
                 fapiId
             );
             return;
         }
+
+        String token = authHeader.substring(7).trim();
+        VerifiedAccessToken accessToken;
+        try {
+            accessToken = verifier.verifyBearerJwt(token);
+        } catch (IllegalArgumentException ex) {
+            SecurityContextHolder.clearContext();
+            writeProblem(
+                response,
+                HttpStatus.UNAUTHORIZED,
+                "invalid_bearer_token",
+                "Unauthorized",
+                ex.getMessage(),
+                request.getRequestURI(),
+                fapiId
+            );
+            return;
+        }
+
+        String canonicalRequestUri = resolveCanonicalRequestUri(request);
+        try {
+            verifier.verifyDpopProof(dpopHeader, request.getMethod(), canonicalRequestUri, accessToken);
+        } catch (IllegalArgumentException ex) {
+            SecurityContextHolder.clearContext();
+            writeProblem(
+                response,
+                HttpStatus.UNAUTHORIZED,
+                "invalid_dpop_proof",
+                "Unauthorized",
+                ex.getMessage(),
+                request.getRequestURI(),
+                fapiId
+            );
+            return;
+        }
+
         if (!isValidUuid(fapiId)) {
             writeProblem(
                 response,
@@ -88,61 +124,25 @@ public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
-        String token = authHeader.substring(7).trim();
         try {
-            UsernamePasswordAuthenticationToken auth = parseBearerAuthentication(token);
+            List<SimpleGrantedAuthority> authorities = accessToken.roles().stream()
+                .map(SimpleGrantedAuthority::new)
+                .toList();
+            UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
+                accessToken.subject(),
+                null,
+                authorities
+            );
             SecurityContextHolder.getContext().setAuthentication(auth);
             filterChain.doFilter(request, response);
-        } catch (IllegalArgumentException ex) {
-            SecurityContextHolder.clearContext();
-            writeProblem(
-                response,
-                HttpStatus.UNAUTHORIZED,
-                "invalid_bearer_token",
-                "Unauthorized",
-                ex.getMessage(),
-                request.getRequestURI(),
-                fapiId
-            );
         } finally {
             SecurityContextHolder.clearContext();
         }
     }
 
-    private UsernamePasswordAuthenticationToken parseBearerAuthentication(String token) {
-        String[] parts = token.split("\\.");
-        if (parts.length != 3 || parts[0].isBlank() || parts[1].isBlank() || parts[2].isBlank()) {
-            throw new IllegalArgumentException("Malformed JWT bearer token");
-        }
-        try {
-            byte[] decodedPayload = Base64.getUrlDecoder().decode(parts[1]);
-            JsonNode claims = objectMapper.readTree(new String(decodedPayload, StandardCharsets.UTF_8));
-            String subject = claims.path("sub").asText("");
-            if (subject.isBlank()) {
-                throw new IllegalArgumentException("Bearer token missing subject");
-            }
-            List<SimpleGrantedAuthority> authorities = new ArrayList<>();
-            for (JsonNode role : claims.path("roles")) {
-                String roleName = role.asText("");
-                if (!roleName.isBlank()) {
-                    String normalized = roleName.startsWith("ROLE_") ? roleName : "ROLE_" + roleName;
-                    authorities.add(new SimpleGrantedAuthority(normalized));
-                }
-            }
-            if (authorities.isEmpty()) {
-                throw new IllegalArgumentException("Bearer token contains no authorized roles");
-            }
-            return new UsernamePasswordAuthenticationToken(subject, null, authorities);
-        } catch (IllegalArgumentException ex) {
-            throw ex;
-        } catch (Exception ex) {
-            throw new IllegalArgumentException("Unable to decode bearer token claims");
-        }
-    }
-
-    private static boolean isValidJwtStructure(String token) {
-        String[] parts = token.trim().split("\\.");
-        return parts.length == 3 && !parts[0].isBlank() && !parts[1].isBlank() && !parts[2].isBlank();
+    private static String resolveCanonicalRequestUri(HttpServletRequest request) {
+        URI raw = URI.create(request.getRequestURL().toString());
+        return Fapi2JwsVerifier.normalizeHttpUri(raw);
     }
 
     private static boolean isValidUuid(String value) {
