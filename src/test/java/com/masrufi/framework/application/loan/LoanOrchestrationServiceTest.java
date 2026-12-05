@@ -2,6 +2,7 @@ package com.masrufi.framework.application.loan;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -19,8 +20,8 @@ import com.masrufi.framework.application.murabaha.OutboxPublishPort;
 import com.masrufi.framework.application.service.IdempotencyConflictException;
 import com.masrufi.framework.application.service.InMemoryQardHassanLoanRepository;
 import com.masrufi.framework.application.service.LoanService;
-import com.masrufi.framework.application.service.PaymentService;
 import com.masrufi.framework.application.service.PaymentValidationException;
+import com.masrufi.framework.application.service.UnauthorizedLoanAccessException;
 import com.masrufi.framework.infrastructure.persistence.QardHassanLoanRepository;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -45,7 +46,6 @@ class LoanOrchestrationServiceTest {
     void handlesCreateReplayConflictRepaymentAndNoPiiOutboxAudit() {
         QardHassanLoanRepository loanRepo = InMemoryQardHassanLoanRepository.create();
         LoanService loanService = new LoanService(loanRepo);
-        PaymentService paymentService = new PaymentService(loanService);
         InMemoryIdempotencyRepo idempotencyRepo = new InMemoryIdempotencyRepo();
         RecordingOutbox outbox = new RecordingOutbox();
         ObjectMapper mapper = new ObjectMapper()
@@ -54,7 +54,6 @@ class LoanOrchestrationServiceTest {
 
         LoanOrchestrationService service = new LoanOrchestrationService(
             loanService,
-            paymentService,
             idempotencyRepo,
             outbox,
             mapper,
@@ -213,6 +212,56 @@ class LoanOrchestrationServiceTest {
             false,
             conflictingPayReq
         ));
+
+        // BOLA principal spoofing check fails closed before idempotency/repayment and emits denied audit event
+        assertThrows(UnauthorizedLoanAccessException.class, () -> service.processRepayment(
+            created.loanId(),
+            "spoof-key-1",
+            fapiId,
+            null,
+            null,
+            traceparent,
+            "borrower-99",
+            false,
+            payReq
+        ));
+        assertTrue(outbox.findByCaseId(created.loanId()).stream()
+            .anyMatch(e -> e.payloadJson().contains("\"LOAN_REPAYMENT_DENIED\"")));
+
+        // Cross-scope X-Idempotency-Key reuse on a distinct loan/principal succeeds cleanly
+        CreateLoanRequest secondCreateReq = new CreateLoanRequest(
+            "lender-1",
+            "borrower-2",
+            new LoanAssetDto("EQUITY", "HLAL", new BigDecimal("5")),
+            new BigDecimal("1000.00"),
+            "USD",
+            LocalDate.now(FIXED_CLOCK).plusMonths(6),
+            "Working capital"
+        );
+        LoanSummaryResponse secondLoan = service.createLoan(
+            "loan-create-idem-1",
+            fapiId,
+            null,
+            null,
+            traceparent,
+            "loan-officer-2",
+            secondCreateReq
+        );
+        assertNotEquals(created.loanId(), secondLoan.loanId());
+
+        LoanPaymentReceiptResponse secondReceipt = service.processRepayment(
+            secondLoan.loanId(),
+            "pay-idem-1",
+            fapiId,
+            null,
+            null,
+            traceparent,
+            "borrower-2",
+            false,
+            new ProcessLoanPaymentRequest("borrower-2", new BigDecimal("250.00"), "USD", "PAY-REF-002")
+        );
+        assertEquals("pay-idem-1", secondReceipt.idempotencyKey());
+        assertNotEquals(receipt.paymentId(), secondReceipt.paymentId());
     }
 
     private static final class InMemoryIdempotencyRepo implements IdempotencyRepositoryPort {

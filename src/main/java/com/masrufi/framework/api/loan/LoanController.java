@@ -57,7 +57,7 @@ public class LoanController {
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
-    @PreAuthorize("hasAnyRole('LOAN_OFFICER', 'UNDERWRITER', 'ADMIN', 'MSF_AGENT')")
+    @PreAuthorize("hasAnyRole('LOAN_OFFICER', 'UNDERWRITER', 'ADMIN')")
     public ResponseEntity<LoanSummaryResponse> createLoan(
         Authentication authentication,
         @Valid @RequestBody CreateLoanRequest request,
@@ -85,7 +85,7 @@ public class LoanController {
     }
 
     @GetMapping(path = "/{loanId}", produces = MediaType.APPLICATION_JSON_VALUE)
-    @PreAuthorize("hasAnyRole('CUSTOMER', 'BORROWER', 'LENDER', 'LOAN_OFFICER', 'UNDERWRITER', 'SHARIA_AUDITOR', 'ADMIN', 'MSF_AGENT')")
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'BORROWER', 'LENDER', 'LOAN_OFFICER', 'UNDERWRITER', 'SHARIA_AUDITOR', 'ADMIN')")
     public ResponseEntity<LoanSummaryResponse> getLoan(
         Authentication authentication,
         @PathVariable("loanId") @NotBlank String loanId,
@@ -110,7 +110,7 @@ public class LoanController {
     }
 
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
-    @PreAuthorize("hasAnyRole('CUSTOMER', 'BORROWER', 'LOAN_OFFICER', 'UNDERWRITER', 'SHARIA_AUDITOR', 'ADMIN', 'MSF_AGENT')")
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'BORROWER', 'LOAN_OFFICER', 'UNDERWRITER', 'SHARIA_AUDITOR', 'ADMIN')")
     public ResponseEntity<List<LoanSummaryResponse>> getLoansByBorrower(
         Authentication authentication,
         @RequestParam("borrowerId") @NotBlank String borrowerId,
@@ -139,7 +139,7 @@ public class LoanController {
         consumes = MediaType.APPLICATION_JSON_VALUE,
         produces = MediaType.APPLICATION_JSON_VALUE
     )
-    @PreAuthorize("hasAnyRole('CUSTOMER', 'BORROWER', 'LOAN_OFFICER', 'UNDERWRITER', 'ADMIN', 'MSF_AGENT')")
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'BORROWER', 'LOAN_OFFICER', 'UNDERWRITER', 'ADMIN')")
     public ResponseEntity<LoanPaymentReceiptResponse> processRepayment(
         Authentication authentication,
         @PathVariable("loanId") @NotBlank String loanId,

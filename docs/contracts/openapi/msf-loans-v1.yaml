@@ -9,6 +9,7 @@ info:
     - Protected by `@DPoPSecured` and `@FAPISecured` plus `Fapi2AuthenticationFilter` (`RS256`/`ES256` JWS + `DPoP`).
     - Requires `X-FAPI-Interaction-ID` (UUID) on all endpoints and `X-Idempotency-Key` on mutating `POST` operations.
     - Enforces BOLA ownership controls and emits CloudEvents 1.0 audit records via the durable transactional outbox.
+    - Excludes `ROLE_MSF_AGENT` from direct loan endpoints until bounded `AgentMandate` enforcement lands in `v0.2+`.
   license:
     name: Apache-2.0
     identifier: Apache-2.0

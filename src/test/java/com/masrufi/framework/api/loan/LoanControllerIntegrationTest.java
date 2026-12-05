@@ -2,6 +2,7 @@ package com.masrufi.framework.api.loan;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -53,6 +54,7 @@ class LoanControllerIntegrationTest {
     private static final KeyPair BORROWER_DPOP_KEY = generateEcKeyPair();
     private static final KeyPair OTHER_BORROWER_DPOP_KEY = generateEcKeyPair();
     private static final KeyPair AUDITOR_DPOP_KEY = generateEcKeyPair();
+    private static final KeyPair AGENT_DPOP_KEY = generateEcKeyPair();
 
     @Autowired
     private MockMvc mockMvc;
@@ -75,6 +77,7 @@ class LoanControllerIntegrationTest {
         String borrowerToken = buildSignedJwt("borrower-1", List.of("BORROWER"), BORROWER_DPOP_KEY);
         String otherBorrowerToken = buildSignedJwt("borrower-99", List.of("BORROWER"), OTHER_BORROWER_DPOP_KEY);
         String auditorToken = buildSignedJwt("sharia-auditor-1", List.of("SHARIA_AUDITOR"), AUDITOR_DPOP_KEY);
+        String msfAgentToken = buildSignedJwt("msf-agent-1", List.of("MSF_AGENT"), AGENT_DPOP_KEY);
 
         String traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
         String loansHtu = "http://localhost/api/v1/loans";
@@ -160,13 +163,22 @@ class LoanControllerIntegrationTest {
                 .content(createBody))
             .andExpect(status().isBadRequest());
 
-        // 7. Unauthorized role (SHARIA_AUDITOR cannot create loans) -> 403
+        // 7. Unauthorized roles (SHARIA_AUDITOR and MSF_AGENT cannot create loans) -> 403
         mockMvc.perform(post("/api/v1/loans")
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("Authorization", "DPoP " + auditorToken)
                 .header("DPoP", buildDpopProof("POST", loansHtu, auditorToken, AUDITOR_DPOP_KEY))
                 .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
                 .header("X-Idempotency-Key", "loan-auditor-forbidden")
+                .content(createBody))
+            .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/v1/loans")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("Authorization", "DPoP " + msfAgentToken)
+                .header("DPoP", buildDpopProof("POST", loansHtu, msfAgentToken, AGENT_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                .header("X-Idempotency-Key", "loan-agent-forbidden")
                 .content(createBody))
             .andExpect(status().isForbidden());
 
@@ -255,7 +267,13 @@ class LoanControllerIntegrationTest {
                 .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
             .andExpect(status().isNotFound());
 
-        // GET loans by borrower query param (htu excludes query string per RFC 9449)
+        // GET loans by borrower query param (htu excludes query string per RFC 9449), plus MSF_AGENT -> 403
+        mockMvc.perform(get("/api/v1/loans/" + loanId)
+                .header("Authorization", "DPoP " + msfAgentToken)
+                .header("DPoP", buildDpopProof("GET", loanHtu, msfAgentToken, AGENT_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
+            .andExpect(status().isForbidden());
+
         mockMvc.perform(get("/api/v1/loans")
                 .queryParam("borrowerId", "borrower-1")
                 .header("Authorization", "DPoP " + borrowerToken)
@@ -263,9 +281,8 @@ class LoanControllerIntegrationTest {
                 .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
             .andExpect(status().isOk());
 
-        // 12. POST repayment + idempotency replay + 409 conflict
+        // 12. Principal spoofing BOLA check on repayment -> 403, zero mutation, zero repayment outbox event
         String payHtu = loanHtu + "/payments";
-        String payIdemKey = "loan-pay-" + UUID.randomUUID();
         String payBody = """
             {
               "payerId": "borrower-1",
@@ -274,6 +291,32 @@ class LoanControllerIntegrationTest {
               "paymentReference": "PAY-2026-01"
             }
             """;
+        mockMvc.perform(post("/api/v1/loans/" + loanId + "/payments")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("Authorization", "DPoP " + otherBorrowerToken)
+                .header("DPoP", buildDpopProof("POST", payHtu, otherBorrowerToken, OTHER_BORROWER_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                .header("X-Idempotency-Key", "spoof-repay-" + UUID.randomUUID())
+                .header("traceparent", traceparent)
+                .content(payBody))
+            .andExpect(status().isForbidden());
+
+        assertTrue(outboxPublisher.findByCaseId(loanId).stream()
+            .noneMatch(e -> LoanOrchestrationService.EVENT_LOAN_REPAYMENT_PROCESSED.equals(e.ceType())));
+        assertTrue(outboxPublisher.findByCaseId(loanId).stream()
+            .anyMatch(e -> e.payloadJson().contains("\"LOAN_REPAYMENT_DENIED\"")));
+
+        MvcResult intactLoanResult = mockMvc.perform(get("/api/v1/loans/" + loanId)
+                .header("Authorization", "DPoP " + borrowerToken)
+                .header("DPoP", buildDpopProof("GET", loanHtu, borrowerToken, BORROWER_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
+            .andExpect(status().isOk())
+            .andReturn();
+        assertEquals(0, jsonMapper.readTree(intactLoanResult.getResponse().getContentAsString())
+            .path("remainingBalance").path("amount").decimalValue().compareTo(new java.math.BigDecimal("1500.00")));
+
+        // 13. Valid POST repayment + idempotency replay + 409 conflict + cross-scope shared idempotency key
+        String payIdemKey = "loan-pay-" + UUID.randomUUID();
         String fapiPayId = UUID.randomUUID().toString();
         MvcResult payResult = mockMvc.perform(post("/api/v1/loans/" + loanId + "/payments")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -308,6 +351,41 @@ class LoanControllerIntegrationTest {
                 .header("X-Idempotency-Key", payIdemKey)
                 .content(payBody.replace("500.00", "700.00")))
             .andExpect(status().isConflict());
+
+        // Distinct loan + borrower reusing the EXACT same payIdemKey succeeds with zero 409 Conflict
+        String secondLoanCreateBody = createBody.replace("\"borrowerId\": \"borrower-1\"", "\"borrowerId\": \"borrower-99\"");
+        MvcResult secondLoanResult = mockMvc.perform(post("/api/v1/loans")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("Authorization", "DPoP " + officerToken)
+                .header("DPoP", buildDpopProof("POST", loansHtu, officerToken, OFFICER_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                .header("X-Idempotency-Key", "loan-create-second-" + UUID.randomUUID())
+                .content(secondLoanCreateBody))
+            .andExpect(status().isCreated())
+            .andReturn();
+        String secondLoanId = jsonMapper.readTree(secondLoanResult.getResponse().getContentAsString()).path("loanId").asText();
+        String secondPayHtu = loansHtu + "/" + secondLoanId + "/payments";
+        String secondPayBody = """
+            {
+              "payerId": "borrower-99",
+              "amount": 300.00,
+              "currency": "USD",
+              "paymentReference": "PAY-2026-02"
+            }
+            """;
+        MvcResult secondPayResult = mockMvc.perform(post("/api/v1/loans/" + secondLoanId + "/payments")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("Authorization", "DPoP " + otherBorrowerToken)
+                .header("DPoP", buildDpopProof("POST", secondPayHtu, otherBorrowerToken, OTHER_BORROWER_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                .header("X-Idempotency-Key", payIdemKey)
+                .content(secondPayBody))
+            .andExpect(status().isOk())
+            .andExpect(header().string("X-Idempotency-Key", payIdemKey))
+            .andReturn();
+        JsonNode secondPayJson = jsonMapper.readTree(secondPayResult.getResponse().getContentAsString());
+        assertEquals(payIdemKey, secondPayJson.path("idempotencyKey").asText());
+        assertNotEquals(paymentId, secondPayJson.path("paymentId").asText());
     }
 
     private static KeyPair generateRsaKeyPair() {

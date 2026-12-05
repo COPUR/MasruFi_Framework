@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masrufi.framework.api.loan.LoanDtos.CreateLoanRequest;
 import com.masrufi.framework.api.loan.LoanDtos.LoanPaymentReceiptResponse;
 import com.masrufi.framework.api.loan.LoanDtos.LoanSummaryResponse;
+import com.masrufi.framework.api.loan.LoanDtos.MoneyDto;
+import com.masrufi.framework.api.loan.LoanDtos.PaymentAllocationDto;
 import com.masrufi.framework.api.loan.LoanDtos.ProcessLoanPaymentRequest;
 import com.masrufi.framework.application.murabaha.IdempotencyRepositoryPort;
 import com.masrufi.framework.application.murabaha.IdempotencyStore;
@@ -14,9 +16,10 @@ import com.masrufi.framework.application.murabaha.OutboxPublishPort;
 import com.masrufi.framework.application.service.CreateLoanCommand;
 import com.masrufi.framework.application.service.LoanService;
 import com.masrufi.framework.application.service.LoanSummary;
-import com.masrufi.framework.application.service.PaymentService;
+import com.masrufi.framework.application.service.PaymentAllocation;
+import com.masrufi.framework.application.service.PaymentReceipt;
 import com.masrufi.framework.application.service.PaymentValidationException;
-import com.masrufi.framework.application.service.ProcessPaymentCommand;
+import com.masrufi.framework.application.service.UnauthorizedLoanAccessException;
 import com.masrufi.framework.domain.common.Money;
 import com.masrufi.framework.domain.qardhassan.QardHassanLoan;
 import java.time.Clock;
@@ -51,7 +54,6 @@ public class LoanOrchestrationService {
     private static final Logger LOGGER = LoggerFactory.getLogger(LoanOrchestrationService.class);
 
     private final LoanService loanService;
-    private final PaymentService paymentService;
     private final OutboxPublishPort outboxPublisher;
     private final ObjectMapper objectMapper;
     private final Clock clock;
@@ -60,7 +62,6 @@ public class LoanOrchestrationService {
     @Autowired
     public LoanOrchestrationService(
         LoanService loanService,
-        PaymentService paymentService,
         IdempotencyRepositoryPort idempotencyRepository,
         OutboxPublishPort outboxPublisher,
         ObjectMapper objectMapper,
@@ -68,7 +69,6 @@ public class LoanOrchestrationService {
     ) {
         this(
             loanService,
-            paymentService,
             idempotencyRepository,
             outboxPublisher,
             objectMapper,
@@ -78,14 +78,12 @@ public class LoanOrchestrationService {
 
     public LoanOrchestrationService(
         LoanService loanService,
-        PaymentService paymentService,
         IdempotencyRepositoryPort idempotencyRepository,
         OutboxPublishPort outboxPublisher,
         ObjectMapper objectMapper,
         Clock clock
     ) {
         this.loanService = Objects.requireNonNull(loanService, "loanService must not be null");
-        this.paymentService = Objects.requireNonNull(paymentService, "paymentService must not be null");
         this.outboxPublisher = Objects.requireNonNull(outboxPublisher, "outboxPublisher must not be null");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
@@ -233,7 +231,7 @@ public class LoanOrchestrationService {
         return loans;
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = UnauthorizedLoanAccessException.class)
     public LoanPaymentReceiptResponse processRepayment(
         String loanId,
         String idempotencyKey,
@@ -245,13 +243,38 @@ public class LoanOrchestrationService {
         boolean privilegedRole,
         ProcessLoanPaymentRequest request
     ) {
-        String normalizedKey = requireValidIdempotencyKey(idempotencyKey);
         String normalizedLoanId = requireNonBlank(loanId, "loanId");
+        String normalizedPayerId = requireNonBlank(request.payerId(), "payerId");
         String validTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
+        if (!privilegedRole && !Objects.equals(principalId, normalizedPayerId)) {
+            emitAuditEvent(
+                "LOAN_REPAYMENT_DENIED",
+                normalizedLoanId,
+                principalId,
+                fapiInteractionId,
+                fapiAuthDate,
+                customerIpAddress,
+                validTraceparent,
+                clock.instant()
+            );
+            LOGGER.warn(
+                "LOAN_REPAYMENT_BOLA_DENIED loanId={} principalId={} fapiInteractionId={}",
+                normalizedLoanId,
+                principalId,
+                fapiInteractionId
+            );
+            throw new UnauthorizedLoanAccessException(
+                principalId,
+                normalizedLoanId,
+                "Actor is not authorized to submit repayment on behalf of another payer"
+            );
+        }
+
+        String normalizedKey = requireValidIdempotencyKey(idempotencyKey);
         String currency = request.currency().trim().toUpperCase(Locale.ROOT);
         String normalizedReference = request.paymentReference() == null ? "" : request.paymentReference().trim();
         String fp = IdempotencyStore.fingerprint(
-            "loan:repay:" + principalId + "|" + normalizedLoanId + "|" + request.payerId().trim()
+            "loan:repay:" + principalId + "|" + normalizedLoanId + "|" + normalizedPayerId
                 + "|" + request.amount().stripTrailingZeros().toPlainString() + "|" + currency
                 + "|" + normalizedReference
         );
@@ -264,18 +287,26 @@ public class LoanOrchestrationService {
             LoanPaymentReceiptResponse.class,
             () -> {
                 Instant now = clock.instant();
-                var receipt = paymentService.processPayment(
-                    new ProcessPaymentCommand(
-                        normalizedLoanId,
-                        request.payerId(),
-                        new Money(request.amount(), currency),
-                        normalizedKey,
-                        fapiInteractionId,
-                        normalizedReference
-                    ),
-                    privilegedRole
+                Money paymentMoney = new Money(request.amount(), currency);
+                PaymentAllocation allocation = loanService.applyRepayment(
+                    normalizedLoanId,
+                    normalizedPayerId,
+                    paymentMoney,
+                    privilegedRole,
+                    fapiInteractionId
                 );
-                LoanPaymentReceiptResponse response = LoanPaymentReceiptResponse.from(receipt);
+                LoanPaymentReceiptResponse response = new LoanPaymentReceiptResponse(
+                    UUID.randomUUID().toString(),
+                    normalizedLoanId,
+                    normalizedPayerId,
+                    MoneyDto.from(paymentMoney),
+                    PaymentAllocationDto.from(allocation),
+                    normalizedKey,
+                    fapiInteractionId,
+                    normalizedReference,
+                    PaymentReceipt.PaymentStatus.COMPLETED,
+                    now
+                );
 
                 Map<String, Object> domainPayload = new LinkedHashMap<>();
                 domainPayload.put("paymentId", response.paymentId());
