@@ -49,7 +49,7 @@ public class PaymentAllocationWaterfallService {
         this(properties, null, clock);
     }
 
-    PaymentAllocationWaterfallService(
+    public PaymentAllocationWaterfallService(
         PaymentWaterfallProperties properties,
         PaymentWaterfallLedgerPort ledgerPort,
         Clock clock

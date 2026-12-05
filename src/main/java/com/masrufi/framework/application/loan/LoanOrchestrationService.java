@@ -477,6 +477,7 @@ public class LoanOrchestrationService {
             WaterfallAllocationResult.class,
             () -> {
                 Instant now = clock.instant();
+                loanService.validateWaterfallPrincipalDue(normalizedLoanId, command.principalDue());
                 WaterfallAllocationResult result = waterfallService.allocatePayment(command);
 
                 if (result.principalApplied().getAmount().compareTo(BigDecimal.ZERO) > 0) {

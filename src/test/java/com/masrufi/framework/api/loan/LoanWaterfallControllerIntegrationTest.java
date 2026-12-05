@@ -54,6 +54,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -89,6 +90,9 @@ class LoanWaterfallControllerIntegrationTest {
 
     @Autowired
     private ObjectMapper springObjectMapper;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     private final ObjectMapper jsonMapper = new ObjectMapper();
 
@@ -398,32 +402,36 @@ class LoanWaterfallControllerIntegrationTest {
             springObjectMapper,
             mutableClock
         );
-        WaterfallAllocationResult beforeExpiry = orchestrationWithClock.processWaterfallPayment(
-            new PaymentWaterfallCommand(
-                loanId, "borrower-1",
-                new Money(new BigDecimal("50.00"), "USD"),
-                Money.ofZero("USD"), Money.ofZero("USD"),
-                new Money(new BigDecimal("700.00"), "USD"),
-                Money.ofZero("USD"), 0,
-                WaterfallAccountMode.SHARIA_ZERO_RIBA,
-                true, false, null, today, today, BigDecimal.ZERO,
-                UUID.randomUUID().toString(), "wf-it-ttl-key", "WF-TTL-1"
-            ),
-            null, null, traceparent, "loan-officer-1", true
+        WaterfallAllocationResult beforeExpiry = transactionTemplate.execute(status ->
+            orchestrationWithClock.processWaterfallPayment(
+                new PaymentWaterfallCommand(
+                    loanId, "borrower-1",
+                    new Money(new BigDecimal("50.00"), "USD"),
+                    Money.ofZero("USD"), Money.ofZero("USD"),
+                    new Money(new BigDecimal("700.00"), "USD"),
+                    Money.ofZero("USD"), 0,
+                    WaterfallAccountMode.SHARIA_ZERO_RIBA,
+                    true, false, null, today, today, BigDecimal.ZERO,
+                    UUID.randomUUID().toString(), "wf-it-ttl-key", "WF-TTL-1"
+                ),
+                null, null, traceparent, "loan-officer-1", true
+            )
         );
         mutableClock.advance(Duration.ofHours(25));
-        WaterfallAllocationResult afterExpiry = orchestrationWithClock.processWaterfallPayment(
-            new PaymentWaterfallCommand(
-                loanId, "borrower-1",
-                new Money(new BigDecimal("50.00"), "USD"),
-                Money.ofZero("USD"), Money.ofZero("USD"),
-                new Money(new BigDecimal("650.00"), "USD"),
-                Money.ofZero("USD"), 0,
-                WaterfallAccountMode.SHARIA_ZERO_RIBA,
-                true, false, null, today, today, BigDecimal.ZERO,
-                UUID.randomUUID().toString(), "wf-it-ttl-key", "WF-TTL-2"
-            ),
-            null, null, traceparent, "loan-officer-1", true
+        WaterfallAllocationResult afterExpiry = transactionTemplate.execute(status ->
+            orchestrationWithClock.processWaterfallPayment(
+                new PaymentWaterfallCommand(
+                    loanId, "borrower-1",
+                    new Money(new BigDecimal("50.00"), "USD"),
+                    Money.ofZero("USD"), Money.ofZero("USD"),
+                    new Money(new BigDecimal("650.00"), "USD"),
+                    Money.ofZero("USD"), 0,
+                    WaterfallAccountMode.SHARIA_ZERO_RIBA,
+                    true, false, null, today, today, BigDecimal.ZERO,
+                    UUID.randomUUID().toString(), "wf-it-ttl-key", "WF-TTL-2"
+                ),
+                null, null, traceparent, "loan-officer-1", true
+            )
         );
         assertNotEquals(beforeExpiry.allocationId(), afterExpiry.allocationId());
         assertEquals(0, new BigDecimal("600.00").compareTo(

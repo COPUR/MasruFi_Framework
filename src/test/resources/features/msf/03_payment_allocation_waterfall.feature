@@ -13,8 +13,8 @@ Feature: Banking payment allocation waterfall and regulatory compliance
     When loan officer "loan-officer-1" submits a Sharia waterfall payment for "borrower-1" of 300.00 USD with 40.00 fees and 1000.00 principal
     Then the waterfall allocates 40.00 USD to fees, 0.00 USD to interest, and 260.00 USD to principal
     And the remaining total balance is 740.00 USD
-    And the persisted loan remaining balance is 740.00 USD
     And TILA, RESPA, and FDCPA compliance flags are all true
+    And the persisted loan remaining balance is 740.00 USD
 
   @p0 @regression @mvp-v0.2
   Scenario: Partial payment and RESPA 60-day transfer safe harbor protect borrower from late fees

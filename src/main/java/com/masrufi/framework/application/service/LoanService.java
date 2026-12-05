@@ -263,11 +263,22 @@ public class LoanService {
             );
         }
         try {
-            loan.assertZeroRibaWaterfallEligibility(accruedInterestDue, principalDue);
+            loan.assertZeroRibaWaterfallEligibility(accruedInterestDue, null);
         } catch (IllegalArgumentException ex) {
             throw new PaymentValidationException(ex.getMessage());
         }
         return toSummary(loan);
+    }
+
+    public void validateWaterfallPrincipalDue(String loanId, Money principalDue) {
+        String normalizedLoanId = requireNonBlank(loanId, "loanId");
+        QardHassanLoan loan = loanRepository.findById(normalizedLoanId)
+                .orElseThrow(() -> new LoanNotFoundException(normalizedLoanId));
+        try {
+            loan.assertZeroRibaWaterfallEligibility(null, principalDue);
+        } catch (IllegalArgumentException ex) {
+            throw new PaymentValidationException(ex.getMessage());
+        }
     }
 
     @Transactional
