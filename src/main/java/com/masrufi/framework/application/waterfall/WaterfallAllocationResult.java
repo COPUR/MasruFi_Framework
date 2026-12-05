@@ -2,9 +2,10 @@ package com.masrufi.framework.application.waterfall;
 
 import com.masrufi.framework.domain.common.Money;
 import java.time.Instant;
+import java.time.LocalDate;
 
 /**
- * Immutable ledger result of allocating a payment across fees, interest, and principal.
+ * Immutable ledger result of allocating a payment across fees, charity commitment, interest, and principal.
  */
 public record WaterfallAllocationResult(
     String allocationId,
@@ -16,6 +17,7 @@ public record WaterfallAllocationResult(
     Money interestDueBeforePayment,
     Money principalDueBeforePayment,
     Money feesApplied,
+    Money charityAmountRouted,
     Money interestApplied,
     Money principalApplied,
     Money unappliedExcess,
@@ -26,6 +28,9 @@ public record WaterfallAllocationResult(
     boolean partialPayment,
     PartialPaymentDisposition partialPaymentDisposition,
     RegulatoryComplianceReport compliance,
+    LocalDate paymentReceivedDate,
+    LocalDate creditedDate,
+    String paymentReference,
     String idempotencyKey,
     String fapiInteractionId,
     Instant processedAt

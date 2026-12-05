@@ -65,17 +65,27 @@ public class PaymentAllocationWaterfallService {
 
         String currency = command.paymentAmount().getCurrency();
         LateFeeAssessment lateFeeAssessment = assessLateFeeAndPenalty(command, currency);
+        validateFeeAuthorization(command, lateFeeAssessment);
 
-        Money totalFeesDue = command.existingFeesDue()
-            .add(lateFeeAssessment.assessedLateFee())
-            .add(lateFeeAssessment.penaltyCharge());
+        Money servicerFeesDue = lateFeeAssessment.charityRouted()
+            ? command.existingFeesDue()
+            : command.existingFeesDue()
+                .add(lateFeeAssessment.assessedLateFee())
+                .add(lateFeeAssessment.penaltyCharge());
+        Money charityDue = lateFeeAssessment.charityRouted()
+            ? lateFeeAssessment.assessedLateFee()
+            : Money.ofZero(currency);
+        Money totalFeesDue = servicerFeesDue.add(charityDue);
         Money interestDue = command.accruedInterestDue();
         Money principalDue = command.principalDue();
 
         BigDecimal remainingPayment = command.paymentAmount().getAmount();
 
-        BigDecimal feesAppliedAmt = remainingPayment.min(totalFeesDue.getAmount());
+        BigDecimal feesAppliedAmt = remainingPayment.min(servicerFeesDue.getAmount());
         remainingPayment = remainingPayment.subtract(feesAppliedAmt);
+
+        BigDecimal charityRoutedAmt = remainingPayment.min(charityDue.getAmount());
+        remainingPayment = remainingPayment.subtract(charityRoutedAmt);
 
         BigDecimal interestAppliedAmt = remainingPayment.min(interestDue.getAmount());
         remainingPayment = remainingPayment.subtract(interestAppliedAmt);
@@ -84,11 +94,12 @@ public class PaymentAllocationWaterfallService {
         remainingPayment = remainingPayment.subtract(principalAppliedAmt);
 
         Money feesApplied = new Money(feesAppliedAmt, currency);
+        Money charityAmountRouted = new Money(charityRoutedAmt, currency);
         Money interestApplied = new Money(interestAppliedAmt, currency);
         Money principalApplied = new Money(principalAppliedAmt, currency);
         Money unappliedExcess = new Money(remainingPayment, currency);
 
-        Money remainingFees = totalFeesDue.subtract(feesApplied);
+        Money remainingFees = totalFeesDue.subtract(feesApplied).subtract(charityAmountRouted);
         Money remainingInterest = interestDue.subtract(interestApplied);
         Money remainingPrincipal = principalDue.subtract(principalApplied);
         Money totalRemaining = remainingFees.add(remainingInterest).add(remainingPrincipal);
@@ -104,6 +115,9 @@ public class PaymentAllocationWaterfallService {
         }
 
         RegulatoryComplianceReport compliance = evaluateCompliance(command, lateFeeAssessment);
+        String normalizedReference = command.paymentReference() == null || command.paymentReference().isBlank()
+            ? null
+            : command.paymentReference().trim();
 
         WaterfallAllocationResult result = new WaterfallAllocationResult(
             UUID.randomUUID().toString(),
@@ -115,6 +129,7 @@ public class PaymentAllocationWaterfallService {
             interestDue,
             principalDue,
             feesApplied,
+            charityAmountRouted,
             interestApplied,
             principalApplied,
             unappliedExcess,
@@ -125,6 +140,9 @@ public class PaymentAllocationWaterfallService {
             partialPayment,
             disposition,
             compliance,
+            command.paymentReceivedDate(),
+            command.creditedDate(),
+            normalizedReference,
             command.idempotencyKey().trim(),
             command.fapiInteractionId().trim(),
             Instant.now(clock)
@@ -135,10 +153,11 @@ public class PaymentAllocationWaterfallService {
         }
 
         LOGGER.info(
-            "Waterfall payment allocated allocationId={} loanId={} feesApplied={} interestApplied={} principalApplied={} partial={} fapiInteractionId={}",
+            "Waterfall payment allocated allocationId={} loanId={} feesApplied={} charityAmountRouted={} interestApplied={} principalApplied={} partial={} fapiInteractionId={}",
             result.allocationId(),
             result.loanId(),
             feesApplied,
+            charityAmountRouted,
             interestApplied,
             principalApplied,
             partialPayment,
@@ -253,12 +272,29 @@ public class PaymentAllocationWaterfallService {
             + ", transferSafeHarbor=" + lateFeeAssessment.respaTransferSafeHarborApplied());
 
         boolean disputeHoldHonored = !command.activeValidationDispute() || lateFeeAssessment.fdcpaDisputeFreezeApplied();
-        boolean fdcpaCompliant = command.feeAuthorizedByAgreement() && disputeHoldHonored;
+        boolean noUnauthorizedFees = command.feeAuthorizedByAgreement()
+            || (command.existingFeesDue().getAmount().compareTo(BigDecimal.ZERO) == 0
+                && lateFeeAssessment.assessedLateFee().getAmount().compareTo(BigDecimal.ZERO) == 0
+                && lateFeeAssessment.penaltyCharge().getAmount().compareTo(BigDecimal.ZERO) == 0);
+        boolean fdcpaCompliant = noUnauthorizedFees && disputeHoldHonored;
         notes.add("FDCPA 15 U.S.C. 1692f/g: feeAuthorized=" + command.feeAuthorizedByAgreement()
             + ", disputeFreeze=" + lateFeeAssessment.fdcpaDisputeFreezeApplied()
             + ", antiFeePyramiding=true");
+        if (lateFeeAssessment.charityRouted()) {
+            notes.add("AAOIFI Standard No. 3: Gharamah charity commitment segregated from servicer fees");
+        }
 
         return new RegulatoryComplianceReport(tilaCompliant, respaCompliant, fdcpaCompliant, List.copyOf(notes));
+    }
+
+    private static void validateFeeAuthorization(PaymentWaterfallCommand command, LateFeeAssessment assessment) {
+        if (!command.feeAuthorizedByAgreement()
+            && (assessment.assessedLateFee().getAmount().compareTo(BigDecimal.ZERO) > 0
+                || assessment.penaltyCharge().getAmount().compareTo(BigDecimal.ZERO) > 0)) {
+            throw new PaymentValidationException(
+                "FDCPA 15 U.S.C. 1692f(1): fees cannot be collected or assessed unless expressly authorized by agreement."
+            );
+        }
     }
 
     private static void validateCommand(PaymentWaterfallCommand command) {
@@ -291,11 +327,17 @@ public class PaymentAllocationWaterfallService {
         if (command.paymentReceivedDate() == null || command.creditedDate() == null) {
             throw new PaymentValidationException("paymentReceivedDate and creditedDate must not be null.");
         }
+        if (command.creditedDate().isAfter(command.paymentReceivedDate())) {
+            throw new PaymentValidationException(
+                "TILA 12 CFR 1026.36(c)(1)(i): creditedDate (" + command.creditedDate()
+                    + ") must not be after paymentReceivedDate (" + command.paymentReceivedDate() + ")."
+            );
+        }
         if (command.contractPenaltyApr() != null && command.contractPenaltyApr().compareTo(BigDecimal.ZERO) < 0) {
             throw new PaymentValidationException("contractPenaltyApr must not be negative.");
         }
         if (!command.feeAuthorizedByAgreement()
-            && (command.existingFeesDue().getAmount().compareTo(BigDecimal.ZERO) > 0 || command.daysPastDue() > 0)) {
+            && command.existingFeesDue().getAmount().compareTo(BigDecimal.ZERO) > 0) {
             throw new PaymentValidationException(
                 "FDCPA 15 U.S.C. 1692f(1): fees cannot be collected or assessed unless expressly authorized by agreement."
             );

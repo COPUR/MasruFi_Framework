@@ -5,6 +5,7 @@ import com.masrufi.framework.application.service.PaymentAllocation;
 import com.masrufi.framework.application.service.PaymentReceipt;
 import com.masrufi.framework.application.waterfall.LateFeeAssessment;
 import com.masrufi.framework.application.waterfall.PartialPaymentDisposition;
+import com.masrufi.framework.application.waterfall.PaymentWaterfallCommand;
 import com.masrufi.framework.application.waterfall.RegulatoryComplianceReport;
 import com.masrufi.framework.application.waterfall.WaterfallAccountMode;
 import com.masrufi.framework.application.waterfall.WaterfallAllocationResult;
@@ -19,6 +20,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Immutable DTOs for the FAPI 2.0 + DPoP secured hexagonal Qard Hassan loan API.
@@ -132,16 +134,43 @@ public final class LoanDtos {
         @NotNull @DecimalMin(value = "0.00") BigDecimal accruedInterestDue,
         @NotNull @DecimalMin(value = "0.00") BigDecimal principalDue,
         @NotNull @DecimalMin(value = "0.00") BigDecimal overdueInstallmentAmount,
-        @Min(0) int daysPastDue,
+        @NotNull @Min(0) Integer daysPastDue,
         @NotNull WaterfallAccountMode accountMode,
-        boolean feeAuthorizedByAgreement,
-        boolean activeValidationDispute,
+        @NotNull Boolean feeAuthorizedByAgreement,
+        @NotNull Boolean activeValidationDispute,
         @Min(0) Integer servicingTransferDaysElapsed,
         @NotNull LocalDate paymentReceivedDate,
         @NotNull LocalDate creditedDate,
         @DecimalMin(value = "0.00") BigDecimal contractPenaltyApr,
         @Size(max = 128) String paymentReference
-    ) {}
+    ) {
+        public PaymentWaterfallCommand toCommand(String loanId, String fapiInteractionId, String idempotencyKey) {
+            String normalizedCurrency = currency.trim().toUpperCase(Locale.ROOT);
+            String normalizedReference = paymentReference == null || paymentReference.isBlank()
+                ? null
+                : paymentReference.trim();
+            return new PaymentWaterfallCommand(
+                loanId.trim(),
+                payerId.trim(),
+                new Money(paymentAmount, normalizedCurrency),
+                new Money(existingFeesDue, normalizedCurrency),
+                new Money(accruedInterestDue, normalizedCurrency),
+                new Money(principalDue, normalizedCurrency),
+                new Money(overdueInstallmentAmount, normalizedCurrency),
+                daysPastDue,
+                accountMode,
+                feeAuthorizedByAgreement,
+                activeValidationDispute,
+                servicingTransferDaysElapsed,
+                paymentReceivedDate,
+                creditedDate,
+                contractPenaltyApr,
+                fapiInteractionId.trim(),
+                idempotencyKey.trim(),
+                normalizedReference
+            );
+        }
+    }
 
     public record LateFeeAssessmentDto(
         MoneyDto assessedLateFee,
@@ -191,6 +220,7 @@ public final class LoanDtos {
         MoneyDto interestDueBeforePayment,
         MoneyDto principalDueBeforePayment,
         MoneyDto feesApplied,
+        MoneyDto charityAmountRouted,
         MoneyDto interestApplied,
         MoneyDto principalApplied,
         MoneyDto unappliedExcess,
@@ -216,6 +246,7 @@ public final class LoanDtos {
                 MoneyDto.from(result.interestDueBeforePayment()),
                 MoneyDto.from(result.principalDueBeforePayment()),
                 MoneyDto.from(result.feesApplied()),
+                MoneyDto.from(result.charityAmountRouted()),
                 MoneyDto.from(result.interestApplied()),
                 MoneyDto.from(result.principalApplied()),
                 MoneyDto.from(result.unappliedExcess()),

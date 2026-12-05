@@ -9,6 +9,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import org.springframework.data.domain.Persistable;
 
 @Entity
@@ -19,7 +20,7 @@ public class PaymentWaterfallLedgerJpaEntity implements Persistable<String> {
     @Column(name = "allocation_id", length = 64, nullable = false)
     private String allocationId;
 
-    @Column(name = "loan_id", length = 64, nullable = false)
+    @Column(name = "loan_id", length = 255, nullable = false)
     private String loanId;
 
     @Column(name = "payer_id", length = 64, nullable = false)
@@ -39,6 +40,21 @@ public class PaymentWaterfallLedgerJpaEntity implements Persistable<String> {
 
     @Column(name = "penalty_charge", precision = 19, scale = 2, nullable = false)
     private BigDecimal penaltyCharge;
+
+    @Column(name = "charity_amount_routed", precision = 19, scale = 2, nullable = false)
+    private BigDecimal charityAmountRouted;
+
+    @Column(name = "grace_period_applied", nullable = false)
+    private boolean gracePeriodApplied;
+
+    @Column(name = "respa_transfer_safe_harbor_applied", nullable = false)
+    private boolean respaTransferSafeHarborApplied;
+
+    @Column(name = "fdcpa_dispute_freeze_applied", nullable = false)
+    private boolean fdcpaDisputeFreezeApplied;
+
+    @Column(name = "assessment_reason", length = 512, nullable = false)
+    private String assessmentReason;
 
     @Column(name = "fees_applied", precision = 19, scale = 2, nullable = false)
     private BigDecimal feesApplied;
@@ -82,6 +98,18 @@ public class PaymentWaterfallLedgerJpaEntity implements Persistable<String> {
     @Column(name = "fdcpa_compliant", nullable = false)
     private boolean fdcpaCompliant;
 
+    @Column(name = "compliance_notes", length = 4000, nullable = false)
+    private String complianceNotes;
+
+    @Column(name = "payment_received_date", nullable = false)
+    private LocalDate paymentReceivedDate;
+
+    @Column(name = "credited_date", nullable = false)
+    private LocalDate creditedDate;
+
+    @Column(name = "payment_reference", length = 128)
+    private String paymentReference;
+
     @Column(name = "idempotency_key", length = 128, nullable = false)
     private String idempotencyKey;
 
@@ -105,6 +133,11 @@ public class PaymentWaterfallLedgerJpaEntity implements Persistable<String> {
         String currency,
         BigDecimal assessedLateFee,
         BigDecimal penaltyCharge,
+        BigDecimal charityAmountRouted,
+        boolean gracePeriodApplied,
+        boolean respaTransferSafeHarborApplied,
+        boolean fdcpaDisputeFreezeApplied,
+        String assessmentReason,
         BigDecimal feesApplied,
         BigDecimal interestApplied,
         BigDecimal principalApplied,
@@ -119,6 +152,10 @@ public class PaymentWaterfallLedgerJpaEntity implements Persistable<String> {
         boolean tilaCompliant,
         boolean respaCompliant,
         boolean fdcpaCompliant,
+        String complianceNotes,
+        LocalDate paymentReceivedDate,
+        LocalDate creditedDate,
+        String paymentReference,
         String idempotencyKey,
         String fapiInteractionId,
         Instant processedAt,
@@ -132,6 +169,11 @@ public class PaymentWaterfallLedgerJpaEntity implements Persistable<String> {
         this.currency = currency;
         this.assessedLateFee = assessedLateFee;
         this.penaltyCharge = penaltyCharge;
+        this.charityAmountRouted = charityAmountRouted;
+        this.gracePeriodApplied = gracePeriodApplied;
+        this.respaTransferSafeHarborApplied = respaTransferSafeHarborApplied;
+        this.fdcpaDisputeFreezeApplied = fdcpaDisputeFreezeApplied;
+        this.assessmentReason = assessmentReason;
         this.feesApplied = feesApplied;
         this.interestApplied = interestApplied;
         this.principalApplied = principalApplied;
@@ -146,6 +188,10 @@ public class PaymentWaterfallLedgerJpaEntity implements Persistable<String> {
         this.tilaCompliant = tilaCompliant;
         this.respaCompliant = respaCompliant;
         this.fdcpaCompliant = fdcpaCompliant;
+        this.complianceNotes = complianceNotes;
+        this.paymentReceivedDate = paymentReceivedDate;
+        this.creditedDate = creditedDate;
+        this.paymentReference = paymentReference;
         this.idempotencyKey = idempotencyKey;
         this.fapiInteractionId = fapiInteractionId;
         this.processedAt = processedAt;
@@ -176,6 +222,11 @@ public class PaymentWaterfallLedgerJpaEntity implements Persistable<String> {
     public String getCurrency() { return currency; }
     public BigDecimal getAssessedLateFee() { return assessedLateFee; }
     public BigDecimal getPenaltyCharge() { return penaltyCharge; }
+    public BigDecimal getCharityAmountRouted() { return charityAmountRouted; }
+    public boolean isGracePeriodApplied() { return gracePeriodApplied; }
+    public boolean isRespaTransferSafeHarborApplied() { return respaTransferSafeHarborApplied; }
+    public boolean isFdcpaDisputeFreezeApplied() { return fdcpaDisputeFreezeApplied; }
+    public String getAssessmentReason() { return assessmentReason; }
     public BigDecimal getFeesApplied() { return feesApplied; }
     public BigDecimal getInterestApplied() { return interestApplied; }
     public BigDecimal getPrincipalApplied() { return principalApplied; }
@@ -190,6 +241,10 @@ public class PaymentWaterfallLedgerJpaEntity implements Persistable<String> {
     public boolean isTilaCompliant() { return tilaCompliant; }
     public boolean isRespaCompliant() { return respaCompliant; }
     public boolean isFdcpaCompliant() { return fdcpaCompliant; }
+    public String getComplianceNotes() { return complianceNotes; }
+    public LocalDate getPaymentReceivedDate() { return paymentReceivedDate; }
+    public LocalDate getCreditedDate() { return creditedDate; }
+    public String getPaymentReference() { return paymentReference; }
     public String getIdempotencyKey() { return idempotencyKey; }
     public String getFapiInteractionId() { return fapiInteractionId; }
     public Instant getProcessedAt() { return processedAt; }

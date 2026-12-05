@@ -1,5 +1,8 @@
 package com.masrufi.framework.infrastructure.persistence.waterfall;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masrufi.framework.application.waterfall.LateFeeAssessment;
 import com.masrufi.framework.application.waterfall.PartialPaymentDisposition;
 import com.masrufi.framework.application.waterfall.PaymentWaterfallLedgerPort;
@@ -17,10 +20,17 @@ import org.springframework.stereotype.Component;
 @Component
 public class JpaPaymentWaterfallLedgerAdapter implements PaymentWaterfallLedgerPort {
 
-    private final PaymentWaterfallLedgerSpringDataRepository repository;
+    private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {};
 
-    public JpaPaymentWaterfallLedgerAdapter(PaymentWaterfallLedgerSpringDataRepository repository) {
+    private final PaymentWaterfallLedgerSpringDataRepository repository;
+    private final ObjectMapper objectMapper;
+
+    public JpaPaymentWaterfallLedgerAdapter(
+        PaymentWaterfallLedgerSpringDataRepository repository,
+        ObjectMapper objectMapper
+    ) {
         this.repository = Objects.requireNonNull(repository, "repository must not be null");
+        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
     }
 
     @Override
@@ -34,6 +44,11 @@ public class JpaPaymentWaterfallLedgerAdapter implements PaymentWaterfallLedgerP
             result.paymentAmount().getCurrency(),
             result.lateFeeAssessment().assessedLateFee().getAmount(),
             result.lateFeeAssessment().penaltyCharge().getAmount(),
+            result.charityAmountRouted().getAmount(),
+            result.lateFeeAssessment().gracePeriodApplied(),
+            result.lateFeeAssessment().respaTransferSafeHarborApplied(),
+            result.lateFeeAssessment().fdcpaDisputeFreezeApplied(),
+            result.lateFeeAssessment().assessmentReason(),
             result.feesApplied().getAmount(),
             result.interestApplied().getAmount(),
             result.principalApplied().getAmount(),
@@ -48,6 +63,10 @@ public class JpaPaymentWaterfallLedgerAdapter implements PaymentWaterfallLedgerP
             result.compliance().tilaCompliant(),
             result.compliance().respaCompliant(),
             result.compliance().fdcpaCompliant(),
+            serializeNotes(result.compliance().complianceNotes()),
+            result.paymentReceivedDate(),
+            result.creditedDate(),
+            result.paymentReference(),
             result.idempotencyKey(),
             result.fapiInteractionId(),
             result.processedAt(),
@@ -60,13 +79,14 @@ public class JpaPaymentWaterfallLedgerAdapter implements PaymentWaterfallLedgerP
     @Override
     public List<WaterfallAllocationResult> findByLoanId(String loanId) {
         return repository.findByLoanIdOrderByProcessedAtAsc(loanId).stream()
-            .map(JpaPaymentWaterfallLedgerAdapter::toResult)
+            .map(this::toResult)
             .toList();
     }
 
-    private static WaterfallAllocationResult toResult(PaymentWaterfallLedgerJpaEntity e) {
+    private WaterfallAllocationResult toResult(PaymentWaterfallLedgerJpaEntity e) {
         String ccy = e.getCurrency();
         Money feesApplied = new Money(e.getFeesApplied(), ccy);
+        Money charityAmountRouted = new Money(e.getCharityAmountRouted(), ccy);
         Money interestApplied = new Money(e.getInterestApplied(), ccy);
         Money principalApplied = new Money(e.getPrincipalApplied(), ccy);
         Money remFees = new Money(e.getRemainingFeesDue(), ccy);
@@ -81,16 +101,17 @@ public class JpaPaymentWaterfallLedgerAdapter implements PaymentWaterfallLedgerP
             new LateFeeAssessment(
                 new Money(e.getAssessedLateFee(), ccy),
                 new Money(e.getPenaltyCharge(), ccy),
-                false,
-                false,
-                false,
+                e.isGracePeriodApplied(),
+                e.isRespaTransferSafeHarborApplied(),
+                e.isFdcpaDisputeFreezeApplied(),
                 e.isCharityRouted(),
-                "Persisted ledger record"
+                e.getAssessmentReason()
             ),
-            feesApplied.add(remFees),
+            feesApplied.add(charityAmountRouted).add(remFees),
             interestApplied.add(remInterest),
             principalApplied.add(remPrincipal),
             feesApplied,
+            charityAmountRouted,
             interestApplied,
             principalApplied,
             new Money(e.getUnappliedExcess(), ccy),
@@ -104,11 +125,30 @@ public class JpaPaymentWaterfallLedgerAdapter implements PaymentWaterfallLedgerP
                 e.isTilaCompliant(),
                 e.isRespaCompliant(),
                 e.isFdcpaCompliant(),
-                List.of()
+                deserializeNotes(e.getComplianceNotes())
             ),
+            e.getPaymentReceivedDate(),
+            e.getCreditedDate(),
+            e.getPaymentReference(),
             e.getIdempotencyKey(),
             e.getFapiInteractionId(),
             e.getProcessedAt()
         );
+    }
+
+    private String serializeNotes(List<String> notes) {
+        try {
+            return objectMapper.writeValueAsString(notes == null ? List.of() : notes);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize waterfall compliance notes", ex);
+        }
+    }
+
+    private List<String> deserializeNotes(String json) {
+        try {
+            return List.copyOf(objectMapper.readValue(json, STRING_LIST));
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to deserialize waterfall compliance notes", ex);
+        }
     }
 }

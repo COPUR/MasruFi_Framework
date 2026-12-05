@@ -8,8 +8,6 @@ import com.masrufi.framework.api.loan.LoanDtos.LoanSummaryResponse;
 import com.masrufi.framework.api.loan.LoanDtos.MoneyDto;
 import com.masrufi.framework.api.loan.LoanDtos.PaymentAllocationDto;
 import com.masrufi.framework.api.loan.LoanDtos.ProcessLoanPaymentRequest;
-import com.masrufi.framework.api.loan.LoanDtos.ProcessWaterfallPaymentRequest;
-import com.masrufi.framework.api.loan.LoanDtos.WaterfallAllocationResponse;
 import com.masrufi.framework.application.audit.AuditService;
 import com.masrufi.framework.application.murabaha.IdempotencyRepositoryPort;
 import com.masrufi.framework.application.murabaha.IdempotencyStore;
@@ -29,6 +27,7 @@ import com.masrufi.framework.application.waterfall.PaymentWaterfallProperties;
 import com.masrufi.framework.application.waterfall.WaterfallAllocationResult;
 import com.masrufi.framework.domain.common.Money;
 import com.masrufi.framework.domain.qardhassan.QardHassanLoan;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -422,19 +421,20 @@ public class LoanOrchestrationService {
     }
 
     @Transactional(noRollbackFor = UnauthorizedLoanAccessException.class)
-    public WaterfallAllocationResponse processWaterfallPayment(
-        String loanId,
-        String idempotencyKey,
-        String fapiInteractionId,
+    public WaterfallAllocationResult processWaterfallPayment(
+        PaymentWaterfallCommand command,
         String fapiAuthDate,
         String customerIpAddress,
         String traceparent,
         String principalId,
-        boolean privilegedRole,
-        ProcessWaterfallPaymentRequest request
+        boolean privilegedRole
     ) {
-        String normalizedLoanId = requireNonBlank(loanId, "loanId");
-        String normalizedPayerId = requireNonBlank(request.payerId(), "payerId");
+        if (command == null) {
+            throw new PaymentValidationException("PaymentWaterfallCommand must not be null.");
+        }
+        String normalizedLoanId = requireNonBlank(command.loanId(), "loanId");
+        String normalizedPayerId = requireNonBlank(command.payerId(), "payerId");
+        String fapiInteractionId = requireNonBlank(command.fapiInteractionId(), "X-FAPI-Interaction-ID");
         String validTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
         if (!privilegedRole && !Objects.equals(principalId, normalizedPayerId)) {
             emitAuditEvent(
@@ -454,71 +454,61 @@ public class LoanOrchestrationService {
             );
         }
 
-        // Enforce loan existence & BOLA loan-ownership check before allocating
-        loanService.getLoan(normalizedLoanId, principalId, privilegedRole, fapiInteractionId);
-
-        String normalizedKey = requireValidIdempotencyKey(idempotencyKey);
-        String currency = request.currency().trim().toUpperCase(Locale.ROOT);
-        String normalizedReference = request.paymentReference() == null ? "" : request.paymentReference().trim();
-        String fp = IdempotencyStore.fingerprint(
-            "loan:waterfall:" + principalId + "|" + normalizedLoanId + "|" + normalizedPayerId
-                + "|" + request.paymentAmount().stripTrailingZeros().toPlainString() + "|" + currency
-                + "|" + request.existingFeesDue().stripTrailingZeros().toPlainString()
-                + "|" + request.accruedInterestDue().stripTrailingZeros().toPlainString()
-                + "|" + request.principalDue().stripTrailingZeros().toPlainString()
-                + "|" + request.daysPastDue() + "|" + request.accountMode().name()
-                + "|" + normalizedReference
+        // Enforce loan existence, BOLA check, currency match, and Qard Hassan zero-riba invariants
+        loanService.validateLoanForWaterfall(
+            normalizedLoanId,
+            principalId,
+            privilegedRole,
+            fapiInteractionId,
+            command.accountMode(),
+            command.paymentAmount(),
+            command.accruedInterestDue(),
+            command.principalDue()
         );
-        String scope = scopedKey("loan:waterfall:", normalizedLoanId + ":" + principalId);
+
+        String normalizedKey = requireValidIdempotencyKey(command.idempotencyKey());
+        String fp = waterfallFingerprint(principalId, normalizedLoanId, normalizedPayerId, command);
+        String scope = scopedKey("loan:waterfall:", normalizedLoanId);
 
         return idempotencyStore.executeScoped(
             scope,
             normalizedKey,
             fp,
-            WaterfallAllocationResponse.class,
+            WaterfallAllocationResult.class,
             () -> {
                 Instant now = clock.instant();
-                WaterfallAllocationResult result = waterfallService.allocatePayment(new PaymentWaterfallCommand(
-                    normalizedLoanId,
-                    normalizedPayerId,
-                    new Money(request.paymentAmount(), currency),
-                    new Money(request.existingFeesDue(), currency),
-                    new Money(request.accruedInterestDue(), currency),
-                    new Money(request.principalDue(), currency),
-                    new Money(request.overdueInstallmentAmount(), currency),
-                    request.daysPastDue(),
-                    request.accountMode(),
-                    request.feeAuthorizedByAgreement(),
-                    request.activeValidationDispute(),
-                    request.servicingTransferDaysElapsed(),
-                    request.paymentReceivedDate(),
-                    request.creditedDate(),
-                    request.contractPenaltyApr(),
-                    fapiInteractionId,
-                    normalizedKey,
-                    normalizedReference
-                ));
+                WaterfallAllocationResult result = waterfallService.allocatePayment(command);
 
-                WaterfallAllocationResponse response = WaterfallAllocationResponse.from(result);
+                if (result.principalApplied().getAmount().compareTo(BigDecimal.ZERO) > 0) {
+                    loanService.applyWaterfallPrincipalRepayment(
+                        normalizedLoanId,
+                        result.principalApplied(),
+                        fapiInteractionId
+                    );
+                }
 
                 Map<String, Object> domainPayload = new LinkedHashMap<>();
-                domainPayload.put("allocationId", response.allocationId());
-                domainPayload.put("loanId", response.loanId());
-                domainPayload.put("payerId", response.payerId());
-                domainPayload.put("paymentAmount", response.paymentAmount().amount());
-                domainPayload.put("currency", response.paymentAmount().currency());
-                domainPayload.put("feesApplied", response.feesApplied().amount());
-                domainPayload.put("interestApplied", response.interestApplied().amount());
-                domainPayload.put("principalApplied", response.principalApplied().amount());
-                domainPayload.put("totalRemainingBalance", response.totalRemainingBalance().amount());
-                domainPayload.put("partialPayment", response.partialPayment());
-                domainPayload.put("tilaCompliant", response.compliance().tilaCompliant());
-                domainPayload.put("respaCompliant", response.compliance().respaCompliant());
-                domainPayload.put("fdcpaCompliant", response.compliance().fdcpaCompliant());
+                domainPayload.put("allocationId", result.allocationId());
+                domainPayload.put("loanId", result.loanId());
+                domainPayload.put("payerId", result.payerId());
+                domainPayload.put("accountMode", command.accountMode().name());
+                domainPayload.put("paymentAmount", result.paymentAmount().getAmount());
+                domainPayload.put("currency", result.paymentAmount().getCurrency());
+                domainPayload.put("feesApplied", result.feesApplied().getAmount());
+                domainPayload.put("charityAmountRouted", result.charityAmountRouted().getAmount());
+                domainPayload.put("charityRouted", result.lateFeeAssessment().charityRouted());
+                domainPayload.put("interestApplied", result.interestApplied().getAmount());
+                domainPayload.put("principalApplied", result.principalApplied().getAmount());
+                domainPayload.put("unappliedExcess", result.unappliedExcess().getAmount());
+                domainPayload.put("totalRemainingBalance", result.totalRemainingBalance().getAmount());
+                domainPayload.put("partialPayment", result.partialPayment());
+                domainPayload.put("tilaCompliant", result.compliance().tilaCompliant());
+                domainPayload.put("respaCompliant", result.compliance().respaCompliant());
+                domainPayload.put("fdcpaCompliant", result.compliance().fdcpaCompliant());
                 domainPayload.put("occurredAt", now.toString());
                 publishOutbox(
                     EVENT_LOAN_WATERFALL_ALLOCATED,
-                    response.loanId(),
+                    result.loanId(),
                     validTraceparent,
                     now,
                     domainPayload
@@ -526,7 +516,7 @@ public class LoanOrchestrationService {
 
                 emitAuditEvent(
                     "LOAN_WATERFALL_ALLOCATED",
-                    response.loanId(),
+                    result.loanId(),
                     principalId,
                     fapiInteractionId,
                     fapiAuthDate,
@@ -534,8 +524,44 @@ public class LoanOrchestrationService {
                     validTraceparent,
                     now
                 );
-                return response;
+                return result;
             }
+        );
+    }
+
+    private static String waterfallFingerprint(
+        String principalId,
+        String normalizedLoanId,
+        String normalizedPayerId,
+        PaymentWaterfallCommand command
+    ) {
+        String currency = command.paymentAmount().getCurrency().trim().toUpperCase(Locale.ROOT);
+        String normalizedReference = command.paymentReference() == null ? "" : command.paymentReference().trim();
+        String transferDays = command.servicingTransferDaysElapsed() == null
+            ? "null"
+            : command.servicingTransferDaysElapsed().toString();
+        String penaltyApr = command.contractPenaltyApr() == null
+            ? "null"
+            : command.contractPenaltyApr().stripTrailingZeros().toPlainString();
+        return IdempotencyStore.fingerprint(
+            "loan:waterfall:" + principalId
+                + "|" + normalizedLoanId
+                + "|" + normalizedPayerId
+                + "|" + command.paymentAmount().getAmount().stripTrailingZeros().toPlainString()
+                + "|" + currency
+                + "|" + command.existingFeesDue().getAmount().stripTrailingZeros().toPlainString()
+                + "|" + command.accruedInterestDue().getAmount().stripTrailingZeros().toPlainString()
+                + "|" + command.principalDue().getAmount().stripTrailingZeros().toPlainString()
+                + "|" + command.overdueInstallmentAmount().getAmount().stripTrailingZeros().toPlainString()
+                + "|" + command.daysPastDue()
+                + "|" + command.accountMode().name()
+                + "|" + command.feeAuthorizedByAgreement()
+                + "|" + command.activeValidationDispute()
+                + "|" + transferDays
+                + "|" + command.paymentReceivedDate()
+                + "|" + command.creditedDate()
+                + "|" + penaltyApr
+                + "|" + normalizedReference
         );
     }
 

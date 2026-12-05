@@ -178,7 +178,10 @@ paths:
       operationId: processLoanWaterfallPayment
       tags:
         - Loans
-      summary: Allocate a banking or Sharia loan payment across fees -> interest -> principal with TILA/RESPA/FDCPA compliance
+      summary: Servicer-restricted payment allocation waterfall across fees, AAOIFI charity commitments, interest, and principal with TILA/RESPA/FDCPA compliance
+      description: |
+        Restricted to privileged servicer roles (`LOAN_OFFICER`, `UNDERWRITER`, `ADMIN`).
+        Enforces `SHARIA_ZERO_RIBA` with zero accrued interest on `QardHassanLoan` records and updates loan repayment balance atomically.
       parameters:
         - $ref: "#/components/parameters/LoanIdPath"
         - $ref: "#/components/parameters/FapiInteractionId"
@@ -653,6 +656,7 @@ components:
         - interestDueBeforePayment
         - principalDueBeforePayment
         - feesApplied
+        - charityAmountRouted
         - interestApplied
         - principalApplied
         - unappliedExcess
@@ -684,6 +688,8 @@ components:
         principalDueBeforePayment:
           $ref: "#/components/schemas/MoneyDto"
         feesApplied:
+          $ref: "#/components/schemas/MoneyDto"
+        charityAmountRouted:
           $ref: "#/components/schemas/MoneyDto"
         interestApplied:
           $ref: "#/components/schemas/MoneyDto"

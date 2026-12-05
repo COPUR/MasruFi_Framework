@@ -48,3 +48,11 @@ interfaces:
     channel: amanahfi.islamic.events
     path: docs/contracts/asyncapi/msf-security-audit-events-v1.yaml
     aspCatalogRef: pending-asp-registration
+  - id: msf-loan-events
+    type: asyncapi
+    specVersion: "3.0.0"
+    version: "1.0.0"
+    exposure: internal
+    channel: amanahfi.islamic.events
+    path: docs/contracts/asyncapi/msf-loan-events-v1.yaml
+    aspCatalogRef: pending-asp-registration
