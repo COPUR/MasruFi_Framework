@@ -59,10 +59,25 @@ public class Fapi2JwsVerifier {
         Fapi2SecurityProperties properties,
         Clock clock
     ) {
+        this(objectMapper, properties, clock, Map.of());
+    }
+
+    public Fapi2JwsVerifier(
+        ObjectMapper objectMapper,
+        Fapi2SecurityProperties properties,
+        Clock clock,
+        Map<String, PublicKey> additionalPublicKeys
+    ) {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.properties = Objects.requireNonNull(properties, "properties must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
-        this.trustedPublicKeys = parseConfiguredPublicKeys(properties.getPublicKeysJson(), objectMapper);
+        Map<String, PublicKey> merged = new LinkedHashMap<>(
+            parseConfiguredPublicKeys(properties.getPublicKeysJson(), objectMapper)
+        );
+        if (additionalPublicKeys != null) {
+            merged.putAll(additionalPublicKeys);
+        }
+        this.trustedPublicKeys = Map.copyOf(merged);
         int maxEntries = Math.max(100, properties.getJtiCacheMaxEntries());
         this.replayedJtis = new LinkedHashMap<>(256, 0.75f, false) {
             @Override

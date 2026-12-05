@@ -1,0 +1,42 @@
+{
+  "total": 7,
+  "passed": 7,
+  "failed": 0,
+  "steps": [
+    {
+      "step": "J1_same_origin_dashboard",
+      "pass": true,
+      "detail": "url=http://127.0.0.1:18200/dashboard/ health=Health: UP"
+    },
+    {
+      "step": "J2_unauth_fail_closed",
+      "pass": true,
+      "detail": "status=401"
+    },
+    {
+      "step": "J3_bad_password_refused",
+      "pass": true,
+      "detail": "Invalid operator credentials"
+    },
+    {
+      "step": "J4_agent_dpop_login",
+      "pass": true,
+      "detail": "Authenticated as agent-1 (DPoP-bound, roles: ROLE_MSF_AGENT, ROLE_SHARIA_AUDITOR, ROLE_LOAN_OFFICER)"
+    },
+    {
+      "step": "J5_murabaha_prepared",
+      "pass": true,
+      "detail": "caseId=mrb-5d99c067-171"
+    },
+    {
+      "step": "J6_human_signer_hitl",
+      "pass": true,
+      "detail": "CONTRACT_SIGNED"
+    },
+    {
+      "step": "J7_schedule_and_outbox",
+      "pass": true,
+      "detail": "total=108000.00 AED outbox=evt.msf.murabaha.requested.v1 -> evt.msf.murabaha.audit.v1 -> evt.msf.murabaha.sharia-screened.v1 -> evt.msf.murabaha.audit.v1 -> evt.msf.murabaha.contract-prepared.v1 -> evt.msf.murabaha.audit.v1 -> evt.msf.murabaha.contract-signed.v1 -> evt.msf.murabaha.audit.v1 -> evt.msf.murabaha.schedule-generated.v1 -> evt.msf.murabaha.audit.v1"
+    }
+  ]
+}

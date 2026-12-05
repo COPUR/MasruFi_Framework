@@ -198,6 +198,9 @@ public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
             (fapiId == null || fapiId.isBlank()) ? null : fapiId
         );
         response.setStatus(status.value());
+        if (status == HttpStatus.UNAUTHORIZED) {
+            response.setHeader("WWW-Authenticate", "DPoP");
+        }
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         objectMapper.writeValue(response.getWriter(), problem);
     }
