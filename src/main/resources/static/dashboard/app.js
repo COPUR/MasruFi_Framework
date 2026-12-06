@@ -206,6 +206,7 @@
       document.getElementById("signContractBtn").disabled = false;
       document.getElementById("agentSignAttemptBtn").disabled = false;
       document.getElementById("preSignScheduleAttemptBtn").disabled = false;
+      document.getElementById("revokeMandateBtn").disabled = false;
     } catch (err) {
       showError("journeyError", err.message);
     }
@@ -218,7 +219,7 @@
       const signerPass = document.getElementById("signerPassword").value;
       const signer = await issueToken(signerUser, signerPass);
       const runTag = crypto.randomUUID().slice(0, 8);
-      const signed = await fapiCall(
+      const res = await fapiCallRaw(
         { token: signer.token, dpopKeyPair: signer.dpopKeyPair },
         "POST",
         `/api/v1/msf/murabaha/requests/${state.caseId}/sign`,
@@ -229,11 +230,43 @@
         },
         `ui-sign-${runTag}`
       );
+      if (!res.ok) {
+        document.getElementById("guardOutcome").textContent =
+          `HTTP ${res.status} (${res.data.code || res.data.detail || "Conflict"})`;
+        await refreshOutbox();
+        return;
+      }
+      const signed = res.data;
       document.getElementById("signerIdValue").textContent = signed.humanSignerId || "-";
       document.getElementById("signatureRefValue").textContent = signed.signatureReference || "-";
       await refreshOutbox();
       document.getElementById("caseStatus").textContent = signed.status;
       document.getElementById("generateScheduleBtn").disabled = false;
+    } catch (err) {
+      showError("journeyError", err.message);
+    }
+  });
+
+  document.getElementById("revokeMandateBtn").addEventListener("click", async () => {
+    showError("journeyError", "");
+    try {
+      const signerUser = document.getElementById("signerUser").value.trim();
+      const signerPass = document.getElementById("signerPassword").value;
+      const signer = await issueToken(signerUser, signerPass);
+      const runTag = crypto.randomUUID().slice(0, 8);
+      const res = await fapiCallRaw(
+        { token: signer.token, dpopKeyPair: signer.dpopKeyPair },
+        "POST",
+        `/api/v1/msf/mandates/${state.mandateId}/revoke`,
+        { reason: "Customer revoked mandate via operator console" },
+        `ui-revoke-${runTag}`
+      );
+      document.getElementById("guardOutcome").textContent =
+        `HTTP ${res.status} (${res.data.revoked ? "Mandate revoked" : (res.data.code || res.data.detail || "Error")})`;
+      const agentSession = { token: state.agentToken, dpopKeyPair: state.agentDpop };
+      const current = await fapiCall(agentSession, "GET", `/api/v1/msf/murabaha/requests/${state.caseId}`);
+      document.getElementById("caseStatus").textContent = current.status;
+      await refreshOutbox();
     } catch (err) {
       showError("journeyError", err.message);
     }

@@ -137,17 +137,29 @@ public class CommonSteps {
     @Then("^no event \"([^\"]*)\" is published$")
     public void noEventIsEmitted(String eventType) {
         String caseId = state.getCurrentCaseId();
-        List<MsfScenarioState.CapturedKafkaEvent> events = state.eventsForCase(caseId);
+        String expectedMandateId = state.getCurrentMandateAlias() != null
+            ? state.resolveMandateId(state.getCurrentMandateAlias())
+            : null;
+        List<MsfScenarioState.CapturedKafkaEvent> events = caseId != null
+            ? state.eventsForCase(caseId)
+            : state.eventsForMandate(expectedMandateId);
         boolean foundInKafka = events.stream().anyMatch(e -> eventType.equals(e.ceType()));
         assertFalse(foundInKafka, "Unexpected Kafka event published: " + eventType);
 
+        String outboxPath = caseId != null
+            ? "/api/v1/msf/murabaha/outbox?caseId=" + caseId
+            : "/api/v1/msf/murabaha/outbox";
         HttpResponse<String> outboxResp = state.get(
-            "/api/v1/msf/murabaha/outbox?caseId=" + caseId,
+            outboxPath,
             state.getLastAgentId(),
             "MSF_AGENT"
         );
         assertEquals(200, outboxResp.statusCode(), outboxResp.body());
         for (JsonNode ev : state.getLastResponseJson().path("events")) {
+            if (caseId == null && expectedMandateId != null
+                && !expectedMandateId.equals(ev.path("mandateId").asText())) {
+                continue;
+            }
             assertFalse(eventType.equals(ev.path("ceType").asText()), "Unexpected outbox event: " + eventType);
         }
     }

@@ -229,6 +229,19 @@ public class MurabahaFinancingCase {
         return this.installments;
     }
 
+    /**
+     * Cancels pre-signature cases when the delegating mandate is revoked; signed/finalized cases stay intact.
+     */
+    public boolean cancelOnMandateRevoked() {
+        if (status == MurabahaCaseStatus.REQUESTED
+            || status == MurabahaCaseStatus.SHARIA_APPROVED
+            || status == MurabahaCaseStatus.PENDING_HUMAN_SIGNATURE) {
+            this.status = MurabahaCaseStatus.CANCELLED;
+            return true;
+        }
+        return false;
+    }
+
     public String getCaseId() {
         return caseId;
     }

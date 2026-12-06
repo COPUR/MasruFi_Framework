@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
 import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseNotFoundException;
+import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseStatus;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaFinancingCase;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaInstallment;
 import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleCatalog;
@@ -171,17 +172,53 @@ public class MurabahaJourneyService {
         String mandateId,
         String reason
     ) {
+        return revokeMandate(idempotencyKey, UUID.randomUUID().toString(), null, principalId, shariaAuditor, false, mandateId, reason);
+    }
+
+    @Transactional
+    public AgentMandate revokeMandate(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String principalId,
+        boolean shariaAuditor,
+        boolean humanSigner,
+        String mandateId,
+        String reason
+    ) {
+        String validTraceparent = resolveTraceparent(traceparent);
         String fp = IdempotencyStore.fingerprint(
-            "revokeMandate:" + principalId + "|" + shariaAuditor + "|" + mandateId + "|" + reason
+            "revokeMandate:" + principalId + "|" + shariaAuditor + "|" + humanSigner + "|" + mandateId + "|" + reason
         );
         return idempotencyStore.executeScoped("mandate:revoke:" + principalId, idempotencyKey, fp, AgentMandate.class, () -> {
             AgentMandate mandate = mandateRepository.findByIdForUpdate(mandateId)
                 .orElseThrow(() -> new MurabahaCaseNotFoundException("Mandate not found: " + mandateId));
-            if (!shariaAuditor && !Objects.equals(principalId, mandate.getAgentId())) {
+            boolean authorizedCustomer = Objects.equals(principalId, mandate.getCustomerId())
+                || (humanSigner && !Objects.equals(principalId, mandate.getAgentId()));
+            if (!shariaAuditor && !Objects.equals(principalId, mandate.getAgentId()) && !authorizedCustomer) {
                 throw new MandateViolationException("Caller is not authorized to revoke mandate: " + mandateId);
             }
             mandate.revoke();
-            return mandateRepository.save(mandate);
+            AgentMandate savedMandate = mandateRepository.save(mandate);
+
+            String actorType = shariaAuditor ? "SHARIA_AUDITOR" : (authorizedCustomer ? "HUMAN_SIGNER" : "AGENT");
+            for (MurabahaFinancingCase c : caseRepository.findByMandateIdForUpdate(mandateId)) {
+                if (c.cancelOnMandateRevoked()) {
+                    MurabahaFinancingCase savedCase = caseRepository.save(c);
+                    emitAuditEvent(
+                        savedCase.getCaseId(),
+                        mandateId,
+                        principalId,
+                        actorType,
+                        "MANDATE_REVOKED_CANCEL",
+                        "CANCELLED",
+                        savedCase.getShariaRuleVersion(),
+                        fapiInteractionId,
+                        validTraceparent
+                    );
+                }
+            }
+            return savedMandate;
         });
     }
 
@@ -499,14 +536,19 @@ public class MurabahaJourneyService {
             () -> {
                 MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
                 AgentMandate mandate = requireCaseMandateForUpdate(financingCase, mandateId, actorId);
-                mandate.authorize(
-                    "msf:murabaha:schedule",
-                    financingCase.getCustomerId(),
-                    financingCase.getAssetCategory(),
-                    0L,
-                    financingCase.getCurrency(),
-                    clock.instant()
-                );
+                boolean postSignScheduleAfterRevoke = mandate.isRevoked()
+                    && financingCase.getStatus() == MurabahaCaseStatus.CONTRACT_SIGNED
+                    && financingCase.isHumanSignatureRecorded();
+                if (!postSignScheduleAfterRevoke) {
+                    mandate.authorize(
+                        "msf:murabaha:schedule",
+                        financingCase.getCustomerId(),
+                        financingCase.getAssetCategory(),
+                        0L,
+                        financingCase.getCurrency(),
+                        clock.instant()
+                    );
+                }
 
                 List<MurabahaInstallment> schedule = financingCase.generateSchedule(firstDueDate);
                 MurabahaFinancingCase savedCase = caseRepository.save(financingCase);

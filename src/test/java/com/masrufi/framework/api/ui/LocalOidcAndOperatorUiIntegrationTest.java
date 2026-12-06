@@ -74,6 +74,7 @@ class LocalOidcAndOperatorUiIntegrationTest {
         assertTrue(dashHtml.contains("MasruFi Murabaha Operator"));
         assertTrue(dashHtml.contains("id=\"agentSignAttemptBtn\""));
         assertTrue(dashHtml.contains("id=\"preSignScheduleAttemptBtn\""));
+        assertTrue(dashHtml.contains("id=\"revokeMandateBtn\""));
         assertTrue(dashHtml.contains("id=\"shariaAssetInput\""));
         assertTrue(dashHtml.contains("id=\"runShariaCheckBtn\""));
 
