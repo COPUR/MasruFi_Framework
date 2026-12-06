@@ -70,7 +70,7 @@ Feature: Murabaha financing journey
 
   @p1 @e2e @mvp-v0.3 @gap
   Scenario: Mandate revoked mid-journey cancels the case (compensation)
-    # GAP: main has mandate revoke (POST /api/v1/msf/mandates/{mandateId}/revoke) but no case cancellation endpoint or CANCELLED transition yet
+    # GAP: mandate revoke already exists (POST /api/v1/msf/mandates/{mandateId}/revoke); case cancellation / CANCELLED transition is added by 05_msf_j2_cancel.feature (MSF-23 / MSF-19)
     Given a murabaha contract has been prepared for case "CASE-4"
     When mandate "M-1" is revoked before signature
     Then case "CASE-4" has status "CANCELLED"
