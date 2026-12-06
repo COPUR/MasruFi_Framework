@@ -89,7 +89,7 @@ public class MurabahaJourneyController {
         consumes = MediaType.APPLICATION_JSON_VALUE,
         produces = MediaType.APPLICATION_JSON_VALUE
     )
-    @PreAuthorize("hasAnyRole('MSF_AGENT', 'SHARIA_AUDITOR')")
+    @PreAuthorize("hasAnyRole('MSF_AGENT', 'HUMAN_SIGNER', 'SHARIA_AUDITOR')")
     public ResponseEntity<MurabahaJourneyDtos.MandateResponse> revokeMandate(
         Authentication authentication,
         @PathVariable("mandateId") String mandateId,
@@ -101,8 +101,11 @@ public class MurabahaJourneyController {
         HttpHeaders headers = correlationHeaders(fapiInteractionId, traceparent);
         AgentMandate revoked = journeyService.revokeMandate(
             idempotencyKey,
+            fapiInteractionId,
+            headers.getFirst("traceparent"),
             authentication.getName(),
             isShariaAuditor(authentication),
+            isHumanSigner(authentication),
             mandateId,
             request.reason()
         );
@@ -307,6 +310,11 @@ public class MurabahaJourneyController {
     private static boolean isShariaAuditor(Authentication authentication) {
         return authentication.getAuthorities().stream()
             .anyMatch(a -> "ROLE_SHARIA_AUDITOR".equals(a.getAuthority()));
+    }
+
+    private static boolean isHumanSigner(Authentication authentication) {
+        return authentication.getAuthorities().stream()
+            .anyMatch(a -> "ROLE_HUMAN_SIGNER".equals(a.getAuthority()));
     }
 
     private static HttpHeaders correlationHeaders(String fapiInteractionId, String traceparent) {

@@ -7,5 +7,6 @@ public enum MurabahaCaseStatus {
     PENDING_HUMAN_SIGNATURE,
     CONTRACT_SIGNED,
     HITL_REJECTED,
+    CANCELLED,
     SCHEDULE_ACTIVE
 }

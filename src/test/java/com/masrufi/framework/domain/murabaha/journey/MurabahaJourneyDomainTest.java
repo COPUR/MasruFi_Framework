@@ -229,4 +229,32 @@ class MurabahaJourneyDomainTest {
         );
         assertFalse(hugeTooHigh.approved());
     }
+
+    @Test
+    void mandateRevocationCancelsUnsignedCaseAndBlocksSignWhileLeavingSignedCaseIntact() {
+        MurabahaFinancingCase unsignedCase = MurabahaFinancingCase.request(
+            "case-cancel-1", "mnd-1", "cust-1", "VEHICLE", "car", "sup-1",
+            10_000_000L, 800_000L, "AED", 24, "SB-MUR-2026.1"
+        );
+        assertTrue(unsignedCase.cancelOnMandateRevoked());
+        assertEquals(MurabahaCaseStatus.CANCELLED, unsignedCase.getStatus());
+        assertFalse(unsignedCase.cancelOnMandateRevoked());
+        assertThrows(MurabahaStateConflictException.class, () ->
+            unsignedCase.recordHumanSignature("human-signer-01", "sig-1", true, FIXED_CLOCK.instant()));
+
+        MurabahaFinancingCase signedCase = MurabahaFinancingCase.request(
+            "case-signed-1", "mnd-1", "cust-1", "VEHICLE", "car", "sup-1",
+            10_000_000L, 800_000L, "AED", 24, "SB-MUR-2026.1"
+        );
+        ShariaBoardRuleSet approved = new ShariaBoardRuleSet(
+            "SB-MUR-2026.1", "MURABAHA", ShariaBoardRuleSet.BoardApprovalStatus.APPROVED,
+            "MSF-Board", Instant.parse("2026-01-01T00:00:00Z"), 2500,
+            Set.of("VEHICLE"), Set.of("GAMBLING"), true, true, true
+        );
+        signedCase.screen(v -> Optional.of(approved), true, true, FIXED_CLOCK.instant());
+        signedCase.prepareContract("acq-1");
+        signedCase.recordHumanSignature("human-signer-01", "sig-2", true, FIXED_CLOCK.instant());
+        assertFalse(signedCase.cancelOnMandateRevoked());
+        assertEquals(MurabahaCaseStatus.CONTRACT_SIGNED, signedCase.getStatus());
+    }
 }

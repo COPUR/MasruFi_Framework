@@ -1,2 +1,5 @@
+248e35f23bf2993b5516d535be1e12101c4d6bf98e04f0d7e449cb1de5ba5de5  src/test/resources/features/msf/05_msf_j2_cancel.feature
+d25281d59c0de26847a4c9c55ad5f4c17b96c7ed8c87bfd909e6ac54a9c1e099  src/test/java/com/masrufi/framework/acceptance/MsfJ2CancelSteps.java
+cdd29271319ced9dd2dbc340bf70e19986ba1beccbd3784d15cee158b240fc4b  e2e/msf-j2-cancel.mjs
 39c563fe3fba1b2c3dfb8cff20e073986f4d17f6ce8ad03417d5a366e9ddca59  e2e/msf-j1-sign.mjs
 31f2c302c5455b578bca6a06d8553f46febb5e43192d32ac1088495185f34a92  src/test/resources/features/msf/04_msf_j1_sign.feature

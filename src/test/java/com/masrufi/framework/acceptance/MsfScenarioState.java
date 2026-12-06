@@ -183,7 +183,7 @@ public class MsfScenarioState {
                 capturedEvents.add(CapturedKafkaEvent.from(record));
             }
             List<CapturedKafkaEvent> matched = capturedEvents.stream()
-                .filter(e -> caseId.equals(e.partitionKey()))
+                .filter(e -> caseId != null && caseId.equals(e.partitionKey()))
                 .toList();
             if (readyCondition.test(matched) || System.nanoTime() >= deadline) {
                 return matched;
@@ -192,7 +192,20 @@ public class MsfScenarioState {
     }
 
     public List<CapturedKafkaEvent> eventsForCase(String caseId) {
+        if (caseId == null) {
+            return List.of();
+        }
         return pollKafkaEventsForCase(caseId, list -> false, Duration.ofMillis(400));
+    }
+
+    public List<CapturedKafkaEvent> eventsForMandate(String mandateId) {
+        if (mandateId == null) {
+            return List.of();
+        }
+        pollKafkaEventsForCase("__none__", list -> false, Duration.ofMillis(400));
+        return capturedEvents.stream()
+            .filter(e -> mandateId.equals(e.mandateId()))
+            .toList();
     }
 
     public String scopedKey(String rawKey) {

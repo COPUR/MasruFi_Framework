@@ -67,6 +67,13 @@ public class JpaMurabahaCaseRepositoryAdapter implements MurabahaCaseRepositoryP
         return repository.findByIdForUpdate(caseId).map(this::toDomain);
     }
 
+    @Override
+    public List<MurabahaFinancingCase> findByMandateIdForUpdate(String mandateId) {
+        return repository.findByMandateIdForUpdate(mandateId).stream()
+            .map(this::toDomain)
+            .toList();
+    }
+
     private MurabahaFinancingCase toDomain(MurabahaFinancingCaseJpaEntity e) {
         return MurabahaFinancingCase.rehydrate(
             e.getCaseId(),
