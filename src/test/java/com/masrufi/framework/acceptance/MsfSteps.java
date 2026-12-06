@@ -15,6 +15,9 @@ import io.cucumber.java.Scenario;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Collection;
@@ -30,6 +33,11 @@ public class MsfSteps {
 
     private final MsfScenarioState state;
     private final ShariaBoardRuleCatalog ruleCatalog;
+    private HttpResponse<String> lastScreenResponse;
+    private HttpResponse<String> lastContractResponse;
+    private String preScheduleStatus;
+    private String preScheduleSignerId;
+    private String preScheduleSignatureRef;
 
     public MsfSteps(MsfScenarioState state, ShariaBoardRuleCatalog ruleCatalog) {
         this.state = Objects.requireNonNull(state);
@@ -39,6 +47,11 @@ public class MsfSteps {
     @Before
     public void beforeScenario(Scenario scenario) {
         state.reset(scenario.getName());
+        this.lastScreenResponse = null;
+        this.lastContractResponse = null;
+        this.preScheduleStatus = null;
+        this.preScheduleSignerId = null;
+        this.preScheduleSignatureRef = null;
         Collection<String> tags = scenario.getSourceTagNames();
         if (tags.contains("@gap")
             || scenario.getName().contains("Mandate revoked mid-journey cancels the case")) {
@@ -458,6 +471,325 @@ public class MsfSteps {
     @Then("^the amount due for instalment (\\d+) is \"([^\"]*)\" (AED|TRY)$")
     public void theAmountDueForInstalmentIs(int installmentNumber, String amount, String currency) {
         throw new TestAbortedException("GAP: repayment feature deferred");
+    }
+
+    @Given("the {string} acceptance stack is running at {string}")
+    public void theAcceptanceStackIsRunningAtDashboard(String family, String dashboardPath) throws Exception {
+        assertEquals("MSF", family);
+        MsfTestcontainersEnvironment.ensureStarted();
+        HttpClient client = HttpClient.newHttpClient();
+        HttpResponse<String> health = client.send(
+            HttpRequest.newBuilder(URI.create(state.baseUrl() + "/actuator/health")).GET().build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, health.statusCode(), health.body());
+        assertTrue(health.body().contains("\"UP\""), "Expected UP health response, got: " + health.body());
+
+        String html = fetchDashboardHtml(dashboardPath);
+        assertTrue(html.contains("MasruFi Murabaha Operator"), "Expected dashboard title in " + dashboardPath);
+        assertTrue(html.contains("id=\"agentSignAttemptBtn\""), "Missing agentSignAttemptBtn in " + dashboardPath);
+        assertTrue(
+            html.contains("id=\"preSignScheduleAttemptBtn\""),
+            "Missing preSignScheduleAttemptBtn in " + dashboardPath
+        );
+        assertTrue(html.contains("id=\"shariaAssetInput\""), "Missing shariaAssetInput in " + dashboardPath);
+        assertTrue(html.contains("id=\"runShariaCheckBtn\""), "Missing runShariaCheckBtn in " + dashboardPath);
+    }
+
+    @Given("the agent signs into {string} with a DPoP-bound {string} token")
+    public void theAgentSignsIntoDashboardWithDpopToken(String dashboardPath, String role) {
+        String html = fetchDashboardHtml(dashboardPath);
+        assertTrue(html.contains("id=\"signInBtn\""), "Missing signInBtn on " + dashboardPath);
+        String normalizedRole = role.startsWith("ROLE_") ? role.substring(5) : role;
+        assertEquals("MSF_AGENT", normalizedRole);
+        if (state.getCurrentMandateAlias() != null) {
+            String mandateId = state.resolveMandateId(state.getCurrentMandateAlias());
+            HttpResponse<String> resp = state.get(
+                "/api/v1/msf/mandates/" + mandateId,
+                state.getLastAgentId(),
+                normalizedRole
+            );
+            assertEquals(200, resp.statusCode(), resp.body());
+        }
+    }
+
+    @Given(
+        "the agent prepares a Murabaha case for a {string} costing {money} with {money} markup under rule {string}"
+            + " reaching status {string}"
+    )
+    public void theAgentPreparesAMurabahaCaseReachingStatus(
+        String assetName,
+        MoneyAmount cost,
+        MoneyAmount markup,
+        String ruleVersion,
+        String expectedStatus
+    ) {
+        prepareMurabahaCase(assetName, cost, markup, ruleVersion, expectedStatus);
+    }
+
+    @Given(
+        "the agent has prepared a Murabaha case in status {string} for a {string} costing {money} with {money} markup"
+            + " under rule {string}"
+    )
+    public void theAgentHasPreparedAMurabahaCaseInStatus(
+        String expectedStatus,
+        String assetName,
+        MoneyAmount cost,
+        MoneyAmount markup,
+        String ruleVersion
+    ) {
+        prepareMurabahaCase(assetName, cost, markup, ruleVersion, expectedStatus);
+    }
+
+    @When("the agent attempts to sign the prepared case using the DPoP-bound agent token")
+    public void theAgentAttemptsToSignPreparedCase() {
+        String caseId = state.getCurrentCaseId();
+        String agentId = state.getLastAgentId();
+        String body = MurabahaCaseBuilder.aMurabahaCase()
+            .humanSignerId(agentId)
+            .buildHumanSignRequestJson(true);
+        state.post(
+            "/api/v1/msf/murabaha/requests/" + caseId + "/sign",
+            agentId,
+            "MSF_AGENT",
+            state.scopedKey("agent-sign-" + caseId),
+            body
+        );
+    }
+
+    @When("the agent requests the {int}-month repayment schedule for the unsigned case")
+    public void theAgentRequestsRepaymentScheduleForUnsignedCase(int months) {
+        assertTrue(months > 0, "Installment months must be positive");
+        String caseId = state.getCurrentCaseId();
+        String mandateId = state.resolveMandateId(state.getCurrentMandateAlias());
+        String body = MurabahaCaseBuilder.aMurabahaCase().mandateId(mandateId).buildScheduleRequestJson();
+        state.post(
+            "/api/v1/msf/murabaha/requests/" + caseId + "/schedule",
+            state.getLastAgentId(),
+            "MSF_AGENT",
+            state.scopedKey("pre-sign-sch-" + caseId),
+            body
+        );
+    }
+
+    @Then("the {word} request is refused with {string}")
+    public void theTypedRequestIsRefusedWith(String requestKind, String expectedHttpStatus) {
+        int expectedCode = Integer.parseInt(expectedHttpStatus.split("\\s+")[0]);
+        assertEquals(
+            expectedCode,
+            state.getLastResponse().statusCode(),
+            "Expected " + requestKind + " HTTP " + expectedCode + " but got " + state.getLastResponse().body()
+        );
+    }
+
+    @Then("the case remains in status {string}")
+    public void theCaseRemainsInStatus(String expectedStatus) {
+        HttpResponse<String> resp = state.get(
+            "/api/v1/msf/murabaha/requests/" + state.getCurrentCaseId(),
+            state.getLastAgentId(),
+            "MSF_AGENT"
+        );
+        assertEquals(200, resp.statusCode(), resp.body());
+        assertEquals(expectedStatus, state.getLastResponseJson().path("status").asText());
+    }
+
+    @Then("the case remains in status {string} with {int} instalments")
+    public void theCaseRemainsInStatusWithInstalments(String expectedStatus, int expectedInstalments) {
+        theCaseRemainsInStatus(expectedStatus);
+        assertEquals(expectedInstalments, state.getLastResponseJson().path("installments").size());
+    }
+
+    @Given("the human customer signs the contract in {string} with a DPoP-bound {string} token")
+    public void theHumanCustomerSignsContractInDashboard(String dashboardPath, String role) {
+        String html = fetchDashboardHtml(dashboardPath);
+        assertTrue(html.contains("id=\"signContractBtn\""), "Missing signContractBtn on " + dashboardPath);
+        assertTrue(html.contains("id=\"signerIdValue\""), "Missing signerIdValue on " + dashboardPath);
+        assertTrue(html.contains("id=\"signatureRefValue\""), "Missing signatureRefValue on " + dashboardPath);
+
+        String normalizedRole = role.startsWith("ROLE_") ? role.substring(5) : role;
+        assertEquals("HUMAN_SIGNER", normalizedRole);
+        String body = MurabahaCaseBuilder.aMurabahaCase().buildHumanSignRequestJson(true);
+        HttpResponse<String> resp = state.post(
+            "/api/v1/msf/murabaha/requests/" + state.getCurrentCaseId() + "/sign",
+            "human-signer-01",
+            normalizedRole,
+            state.scopedKey("sign-" + state.getCurrentCaseId()),
+            body
+        );
+        assertEquals(200, resp.statusCode(), resp.body());
+        JsonNode json = state.getLastResponseJson();
+        this.preScheduleStatus = json.path("status").asText();
+        this.preScheduleSignerId = json.path("humanSignerId").asText();
+        this.preScheduleSignatureRef = json.path("signatureReference").asText();
+        assertEquals("CONTRACT_SIGNED", preScheduleStatus);
+        assertTrue(json.path("humanSignatureRecorded").asBoolean());
+        assertFalse(preScheduleSignerId.isBlank(), "Expected recorded humanSignerId");
+        assertFalse(preScheduleSignatureRef.isBlank(), "Expected recorded signatureReference");
+    }
+
+    @When("the agent generates the {int}-month repayment schedule via {string}")
+    public void theAgentGeneratesRepaymentScheduleViaDashboard(int months, String dashboardPath) {
+        String html = fetchDashboardHtml(dashboardPath);
+        assertTrue(html.contains("id=\"generateScheduleBtn\""), "Missing generateScheduleBtn on " + dashboardPath);
+        theRepaymentScheduleIsGeneratedForMonths(months);
+    }
+
+    @Then("the contract reaches status {string} with recorded human signer ID and signature reference before scheduling")
+    public void theContractReachedStatusWithSignerMetadataBeforeScheduling(String expectedStatus) {
+        assertEquals(expectedStatus, preScheduleStatus);
+        assertFalse(preScheduleSignerId == null || preScheduleSignerId.isBlank(), "Missing humanSignerId");
+        assertFalse(preScheduleSignatureRef == null || preScheduleSignatureRef.isBlank(), "Missing signatureReference");
+        assertEquals(preScheduleSignerId, state.getLastResponseJson().path("humanSignerId").asText());
+        assertEquals(preScheduleSignatureRef, state.getLastResponseJson().path("signatureReference").asText());
+    }
+
+    @Then("the schedule request succeeds with {string} and status {string}")
+    public void theScheduleRequestSucceedsWithAndStatus(String expectedHttpStatus, String expectedCaseStatus) {
+        int expectedCode = Integer.parseInt(expectedHttpStatus.split("\\s+")[0]);
+        assertEquals(expectedCode, state.getLastResponse().statusCode(), state.getLastResponse().body());
+        assertEquals(expectedCaseStatus, state.getLastResponseJson().path("status").asText());
+    }
+
+    @Given("the agent has requested Murabaha financing for {string} costing {money} under rule {string}")
+    public void theAgentHasRequestedMurabahaFinancingUnderRule(
+        String assetName,
+        MoneyAmount cost,
+        String ruleVersion
+    ) {
+        state.setActiveRuleVersion(ruleVersion);
+        String mandateAlias = state.getCurrentMandateAlias() != null ? state.getCurrentMandateAlias() : "M-1";
+        theAgentRequestsMurabahaFinancing(assetName, cost.amount(), cost.currency(), mandateAlias);
+        assertEquals(201, state.getLastResponse().statusCode(), state.getLastResponse().body());
+    }
+
+    @When("the agent runs Sharia screening and attempts contract preparation for the case")
+    public void theAgentRunsShariaScreeningAndAttemptsContractPreparation() {
+        String caseId = state.getCurrentCaseId();
+        String mandateId = state.resolveMandateId(state.getCurrentMandateAlias());
+        String screenBody = MurabahaCaseBuilder.aMurabahaCase().mandateId(mandateId).buildScreenRequestJson();
+        this.lastScreenResponse = state.post(
+            "/api/v1/msf/murabaha/requests/" + caseId + "/screen",
+            state.getLastAgentId(),
+            "MSF_AGENT",
+            state.scopedKey("scr-fail-" + caseId),
+            screenBody
+        );
+        String contractBody = MurabahaCaseBuilder.aMurabahaCase().mandateId(mandateId).buildContractRequestJson();
+        this.lastContractResponse = state.post(
+            "/api/v1/msf/murabaha/requests/" + caseId + "/contract",
+            state.getLastAgentId(),
+            "MSF_AGENT",
+            state.scopedKey("ctr-fail-" + caseId),
+            contractBody
+        );
+    }
+
+    @Then("Sharia screening stops the case with outcome {string}, status {string}, and HTTP status {int}")
+    public void shariaScreeningStopsCaseWithOutcomeStatusAndHttpStatus(
+        String expectedOutcome,
+        String expectedCaseStatus,
+        int expectedHttpStatus
+    ) {
+        assertEquals(422, lastScreenResponse.statusCode(), lastScreenResponse.body());
+        assertEquals(409, lastContractResponse.statusCode(), lastContractResponse.body());
+        if ("REJECTED".equalsIgnoreCase(expectedOutcome)) {
+            assertEquals(expectedHttpStatus, lastContractResponse.statusCode(), lastContractResponse.body());
+        } else if ("BLOCKED".equalsIgnoreCase(expectedOutcome)) {
+            assertEquals(expectedHttpStatus, lastScreenResponse.statusCode(), lastScreenResponse.body());
+        } else {
+            throw new AssertionError("Unsupported expected screening outcome: " + expectedOutcome);
+        }
+
+        String caseId = state.getCurrentCaseId();
+        HttpResponse<String> caseResp = state.get(
+            "/api/v1/msf/murabaha/requests/" + caseId,
+            state.getLastAgentId(),
+            "MSF_AGENT"
+        );
+        assertEquals(200, caseResp.statusCode(), caseResp.body());
+        assertEquals(expectedCaseStatus, state.getLastResponseJson().path("status").asText());
+
+        List<MsfScenarioState.CapturedKafkaEvent> events = state.pollKafkaEventsForCase(
+            caseId,
+            matched -> matched.stream().anyMatch(
+                e -> "evt.msf.murabaha.audit.v1".equals(e.ceType()) && e.payloadJson().contains("DENIED")
+            ),
+            Duration.ofSeconds(5)
+        );
+        assertFalse(events.isEmpty(), "Expected DENIED audit event for case " + caseId);
+    }
+
+    @Then("contract preparation cannot proceed and no event {string} is emitted")
+    public void contractPreparationCannotProceedAndNoEventIsEmitted(String eventType) {
+        assertEquals(409, lastContractResponse.statusCode(), lastContractResponse.body());
+        assertNoEventEmitted(eventType);
+    }
+
+    private void prepareMurabahaCase(
+        String assetName,
+        MoneyAmount cost,
+        MoneyAmount markup,
+        String ruleVersion,
+        String expectedStatus
+    ) {
+        state.setActiveRuleVersion(ruleVersion);
+        String mandateAlias = state.getCurrentMandateAlias() != null ? state.getCurrentMandateAlias() : "M-1";
+        String mandateId = state.resolveMandateId(mandateAlias);
+        String agentId = state.getMandateAgents().getOrDefault(mandateAlias, "agent-1");
+        String requestBody = MurabahaCaseBuilder.aMurabahaCase()
+            .mandateId(mandateId)
+            .asset(assetName)
+            .cost(cost.amount(), cost.currency())
+            .markupMinor(MurabahaCaseBuilder.toMinor(markup.amount()))
+            .installments(24)
+            .shariaRuleVersion(ruleVersion)
+            .buildCreateRequestJson();
+        state.setCurrentMandateAlias(mandateAlias);
+        state.setLastAgentId(agentId);
+        HttpResponse<String> reqResp = state.post(
+            "/api/v1/msf/murabaha/requests",
+            agentId,
+            "MSF_AGENT",
+            state.scopedKey("req-" + assetName + "-" + System.nanoTime()),
+            requestBody
+        );
+        assertEquals(201, reqResp.statusCode(), reqResp.body());
+        state.setCurrentCaseId(state.getLastResponseJson().path("caseId").asText());
+
+        theRequestPassesShariaScreening();
+        aMurabahaContractWithMarkupIsPrepared(markup.amount(), markup.currency());
+        assertEquals(expectedStatus, state.getLastResponseJson().path("status").asText());
+    }
+
+    private String fetchDashboardHtml(String dashboardPath) {
+        try {
+            HttpResponse<String> page = HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI.create(state.baseUrl() + dashboardPath)).GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, page.statusCode(), "Dashboard GET failed for " + dashboardPath);
+            return page.body();
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to fetch dashboard at " + dashboardPath, ex);
+        }
+    }
+
+    private void assertNoEventEmitted(String eventType) {
+        String caseId = state.getCurrentCaseId();
+        List<MsfScenarioState.CapturedKafkaEvent> events = state.eventsForCase(caseId);
+        assertFalse(
+            events.stream().anyMatch(e -> eventType.equals(e.ceType())),
+            "Unexpected Kafka event published: " + eventType
+        );
+        HttpResponse<String> outboxResp = state.get(
+            "/api/v1/msf/murabaha/outbox?caseId=" + caseId,
+            state.getLastAgentId(),
+            "MSF_AGENT"
+        );
+        assertEquals(200, outboxResp.statusCode(), outboxResp.body());
+        for (JsonNode ev : state.getLastResponseJson().path("events")) {
+            assertFalse(eventType.equals(ev.path("ceType").asText()), "Unexpected outbox event: " + eventType);
+        }
     }
 
     @Then("any late charge is recorded as a charity donation, not as income")

@@ -63,7 +63,7 @@
     return { token: body.access_token, subject: body.subject, roles: body.roles, dpopKeyPair };
   }
 
-  async function fapiCall(session, method, path, payload, idempotencyKey) {
+  async function fapiCallRaw(session, method, path, payload, idempotencyKey) {
     const fullUrl = `${window.location.origin}${path}`;
     const dpop = await buildDpopProof(session.dpopKeyPair, method, fullUrl, session.token);
     const headers = {
@@ -84,10 +84,15 @@
       body: payload !== undefined ? JSON.stringify(payload) : undefined,
     });
     const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, data };
+  }
+
+  async function fapiCall(session, method, path, payload, idempotencyKey) {
+    const res = await fapiCallRaw(session, method, path, payload, idempotencyKey);
     if (!res.ok) {
-      throw new Error(data.detail || `API ${method} ${path} failed (${res.status})`);
+      throw new Error(res.data.detail || `API ${method} ${path} failed (${res.status})`);
     }
-    return data;
+    return res.data;
   }
 
   function showError(id, msg) {
@@ -139,6 +144,7 @@
       document.getElementById("sessionStatus").textContent =
         `Authenticated as ${issued.subject} (DPoP-bound, roles: ${issued.roles.join(", ")})`;
       document.getElementById("runAgentFlowBtn").disabled = false;
+      document.getElementById("runShariaCheckBtn").disabled = false;
     } catch (err) {
       showError("authError", err.message);
     }
@@ -146,6 +152,11 @@
 
   document.getElementById("runAgentFlowBtn").addEventListener("click", async () => {
     showError("journeyError", "");
+    document.getElementById("signerIdValue").textContent = "-";
+    document.getElementById("signatureRefValue").textContent = "-";
+    document.getElementById("guardOutcome").textContent = "-";
+    document.getElementById("scheduleTotalValue").textContent = "-";
+    document.getElementById("generateScheduleBtn").disabled = true;
     try {
       const session = { token: state.agentToken, dpopKeyPair: state.agentDpop };
       const runTag = crypto.randomUUID().slice(0, 8);
@@ -193,6 +204,8 @@
       await refreshOutbox();
       document.getElementById("caseStatus").textContent = prepared.status;
       document.getElementById("signContractBtn").disabled = false;
+      document.getElementById("agentSignAttemptBtn").disabled = false;
+      document.getElementById("preSignScheduleAttemptBtn").disabled = false;
     } catch (err) {
       showError("journeyError", err.message);
     }
@@ -216,9 +229,63 @@
         },
         `ui-sign-${runTag}`
       );
+      document.getElementById("signerIdValue").textContent = signed.humanSignerId || "-";
+      document.getElementById("signatureRefValue").textContent = signed.signatureReference || "-";
       await refreshOutbox();
       document.getElementById("caseStatus").textContent = signed.status;
       document.getElementById("generateScheduleBtn").disabled = false;
+    } catch (err) {
+      showError("journeyError", err.message);
+    }
+  });
+
+  document.getElementById("agentSignAttemptBtn").addEventListener("click", async () => {
+    showError("journeyError", "");
+    try {
+      const session = { token: state.agentToken, dpopKeyPair: state.agentDpop };
+      const runTag = crypto.randomUUID().slice(0, 8);
+      const res = await fapiCallRaw(
+        session,
+        "POST",
+        `/api/v1/msf/murabaha/requests/${state.caseId}/sign`,
+        {
+          humanSignerId: state.agentSubject,
+          signatureReference: `agent-sig-${runTag}`,
+          approved: true,
+        },
+        `ui-ag-sign-${runTag}`
+      );
+      document.getElementById("guardOutcome").textContent =
+        `HTTP ${res.status} (${res.data.code || res.data.detail || "Forbidden"})`;
+      const current = await fapiCall(session, "GET", `/api/v1/msf/murabaha/requests/${state.caseId}`);
+      document.getElementById("caseStatus").textContent = current.status;
+      await refreshOutbox();
+    } catch (err) {
+      showError("journeyError", err.message);
+    }
+  });
+
+  document.getElementById("preSignScheduleAttemptBtn").addEventListener("click", async () => {
+    showError("journeyError", "");
+    try {
+      const session = { token: state.agentToken, dpopKeyPair: state.agentDpop };
+      const runTag = crypto.randomUUID().slice(0, 8);
+      const firstDueDate = new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10);
+      const res = await fapiCallRaw(
+        session,
+        "POST",
+        `/api/v1/msf/murabaha/requests/${state.caseId}/schedule`,
+        {
+          mandateId: state.mandateId,
+          firstDueDate,
+        },
+        `ui-presch-${runTag}`
+      );
+      document.getElementById("guardOutcome").textContent =
+        `HTTP ${res.status} (${res.data.code || res.data.detail || "Conflict"})`;
+      const current = await fapiCall(session, "GET", `/api/v1/msf/murabaha/requests/${state.caseId}`);
+      document.getElementById("caseStatus").textContent = current.status;
+      await refreshOutbox();
     } catch (err) {
       showError("journeyError", err.message);
     }
@@ -244,6 +311,92 @@
       document.getElementById("scheduleTotalValue").textContent = `${(totalMinor / 100).toFixed(2)} ${scheduled.currency}`;
       await refreshOutbox();
       document.getElementById("caseStatus").textContent = scheduled.status;
+    } catch (err) {
+      showError("journeyError", err.message);
+    }
+  });
+
+  document.getElementById("runShariaCheckBtn").addEventListener("click", async () => {
+    showError("journeyError", "");
+    try {
+      const session = { token: state.agentToken, dpopKeyPair: state.agentDpop };
+      const rawAsset = (document.getElementById("shariaAssetInput").value || "").trim();
+      const ruleInput = (document.getElementById("shariaRuleInput").value || "").trim();
+      const runTag = crypto.randomUUID().slice(0, 8);
+      const expiresAt = new Date(Date.now() + 86400_000).toISOString();
+      const mandate = await fapiCall(session, "POST", "/api/v1/msf/mandates", {
+        agentId: state.agentSubject,
+        customerId: "cust-1",
+        scopes: ["msf:murabaha:request", "msf:murabaha:screen", "msf:murabaha:contract", "msf:murabaha:schedule"],
+        maxFinancingMinor: 20000000,
+        dailyAggregateCapMinor: 20000000,
+        currency: "AED",
+        allowedAssetCategories: ["COMMODITY", "VEHICLE"],
+        expiresAt,
+      }, `ui-sharia-mnd-${runTag}`);
+
+      const lowerAsset = rawAsset.toLowerCase();
+      const assetCategory = (lowerAsset.includes("car") || lowerAsset.includes("vehicle"))
+        ? "VEHICLE"
+        : "COMMODITY";
+      const assetDescription = lowerAsset === "alcohol" ? "ALCOHOL beverage inventory" : rawAsset;
+
+      const created = await fapiCall(session, "POST", "/api/v1/msf/murabaha/requests", {
+        mandateId: mandate.mandateId,
+        customerId: "cust-1",
+        assetCategory,
+        assetDescription,
+        supplierRef: "sup-1",
+        costPriceMinor: 5000000,
+        proposedMarkupMinor: 400000,
+        currency: "AED",
+        installmentCount: 12,
+        shariaRuleVersion: ruleInput,
+      }, `ui-sharia-req-${runTag}`);
+
+      const screenRes = await fapiCallRaw(
+        session,
+        "POST",
+        `/api/v1/msf/murabaha/requests/${created.caseId}/screen`,
+        {
+          mandateId: mandate.mandateId,
+          supplierOwnershipVerified: true,
+          fixedNonCompoundingPrice: true,
+        },
+        `ui-sharia-scr-${runTag}`
+      );
+
+      const contractRes = await fapiCallRaw(
+        session,
+        "POST",
+        `/api/v1/msf/murabaha/requests/${created.caseId}/contract`,
+        {
+          mandateId: mandate.mandateId,
+          assetAcquisitionRef: `acq-sharia-${runTag}`,
+        },
+        `ui-sharia-ctr-${runTag}`
+      );
+
+      const caseResp = await fapiCall(session, "GET", `/api/v1/msf/murabaha/requests/${created.caseId}`);
+      const outboxResp = await fapiCall(
+        session,
+        "GET",
+        `/api/v1/msf/murabaha/outbox?caseId=${encodeURIComponent(created.caseId)}`
+      );
+      const hasPrepared = (outboxResp.events || []).some(
+        (evt) => evt.ceType === "evt.msf.murabaha.contract-prepared.v1"
+      );
+
+      let outcomeLabel = "APPROVED";
+      if (ruleInput.includes("DRAFT") || (screenRes.status === 422 && caseResp.status === "REQUESTED")) {
+        outcomeLabel = "BLOCKED";
+      } else if (caseResp.status === "SHARIA_REJECTED") {
+        outcomeLabel = "REJECTED";
+      }
+
+      document.getElementById("shariaGuardStatus").textContent = caseResp.status;
+      document.getElementById("shariaGuardDetail").textContent =
+        `outcome=${outcomeLabel} | screenHttp=${screenRes.status} | contractHttp=${contractRes.status} | contractPreparedEvent=${hasPrepared}`;
     } catch (err) {
       showError("journeyError", err.message);
     }

@@ -15,7 +15,7 @@ import org.junit.platform.suite.api.Suite;
 @Suite
 @IncludeEngines("cucumber")
 @SelectClasspathResource("features/msf")
-@IncludeTags("mvp")
+@IncludeTags("mvp | mvp2")
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "com.masrufi.framework.acceptance")
 @ConfigurationParameter(
     key = PLUGIN_PROPERTY_NAME,

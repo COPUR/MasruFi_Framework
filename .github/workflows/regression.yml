@@ -59,7 +59,7 @@ jobs:
         run: |
           gradle test \
             --tests com.masrufi.framework.acceptance.RunMsfAcceptanceSuite \
-            -Dcucumber.filter.tags='@mvp or @regression' \
+            -Dcucumber.filter.tags='@mvp or @mvp2 or @regression' \
             --no-daemon
 
       - name: Compute shippability score
