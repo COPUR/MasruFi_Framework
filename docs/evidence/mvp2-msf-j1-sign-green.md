@@ -5,7 +5,7 @@
 - **Kaneo Card:** `MSF-20` (`[MVP2-MSF]`)
 - **Locked Grader Verification (`shasum -a 256 -c .eval.sha256`):**
   - `e2e/msf-j1-sign.mjs`: `OK` (`39c563fe3fba1b2c3dfb8cff20e073986f4d17f6ce8ad03417d5a366e9ddca59`)
-  - `src/test/resources/features/msf/04_msf_j1_sign.feature`: `OK` (`31f2c302c5455b578bca6a06d255b2a5a8266a06d8553f46febb5e43192d32ac1088495185f34a92`)
+  - `src/test/resources/features/msf/04_msf_j1_sign.feature`: `OK` (`31f2c302c5455b578bca6a06d8553f46febb5e43192d32ac1088495185f34a92`)
 
 ## Clean-Shell UI Journey Verification (Real Browser + Local OIDC + FAPI2/DPoP)
 
