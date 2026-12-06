@@ -9,14 +9,14 @@
   - `src/test/java/com/masrufi/framework/acceptance/MsfJ2CancelSteps.java`: `OK` (`d25281d59c0de26847a4c9c55ad5f4c17b96c7ed8c87bfd909e6ac54a9c1e099`)
   - `e2e/msf-j2-cancel.mjs`: `OK` (`cdd29271319ced9dd2dbc340bf70e19986ba1beccbd3784d15cee158b240fc4b`)
   - `e2e/msf-j1-sign.mjs`: `OK` (`39c563fe3fba1b2c3dfb8cff20e073986f4d17f6ce8ad03417d5a366e9ddca59`)
-  - `src/test/resources/features/msf/04_msf_j1_sign.feature`: `OK` (`31f2c302c5455b578bca6a06d255b2a5a8266a06d8553f46febb5e43192d32ac1088495185f34a92`)
+  - `src/test/resources/features/msf/04_msf_j1_sign.feature`: `OK` (`31f2c302c5455b578bca6a06d8553f46febb5e43192d32ac1088495185f34a92`)
 
 ## Clean-Shell UI Journey Verification (Real Browser + Local OIDC + FAPI2/DPoP)
 
 1. **MVP-3 Journey (`MSF-J2-CANCEL`):**
    - Command:
      ```bash
-     cd /Users/alicopur/grok-handover/worktrees/msf-mvp2 && BASE_URL=http://127.0.0.1:18200 AUTH_CREDS_FILE=/Users/alicopur/grok-handover/deploy/msf-deliverable/operator.credentials node e2e/msf-j2-cancel.mjs
+     cd "${REPO_DIR:-.}" && BASE_URL="${BASE_URL:-http://127.0.0.1:18200}" AUTH_CREDS_FILE="${AUTH_CREDS_FILE:?AUTH_CREDS_FILE required}" node e2e/msf-j2-cancel.mjs
      ```
    - Result: **5/5 PASS** (`0 -> 1`), exit code `0`
    - Verified flows:
@@ -28,13 +28,13 @@
 2. **Inherited MVP-2 Journey (`MSF-J1-SIGN`):**
    - Command:
      ```bash
-     cd /Users/alicopur/grok-handover/worktrees/msf-mvp2 && BASE_URL=http://127.0.0.1:18200 AUTH_CREDS_FILE=/Users/alicopur/grok-handover/deploy/msf-deliverable/operator.credentials node e2e/msf-j1-sign.mjs
+     cd "${REPO_DIR:-.}" && BASE_URL="${BASE_URL:-http://127.0.0.1:18200}" AUTH_CREDS_FILE="${AUTH_CREDS_FILE:?AUTH_CREDS_FILE required}" node e2e/msf-j1-sign.mjs
      ```
    - Result: **6/6 PASS**, exit code `0`
 3. **Inherited MVP-1 Journey (`MSF-J1`):**
    - Command:
      ```bash
-     cd /Users/alicopur/grok-handover/worktrees/msf-mvp2 && BASE_URL=http://127.0.0.1:18200 AUTH_CREDS_FILE=/Users/alicopur/grok-handover/deploy/msf-deliverable/operator.credentials node e2e/murabaha-journey.mjs
+     cd "${REPO_DIR:-.}" && BASE_URL="${BASE_URL:-http://127.0.0.1:18200}" AUTH_CREDS_FILE="${AUTH_CREDS_FILE:?AUTH_CREDS_FILE required}" node e2e/murabaha-journey.mjs
      ```
    - Result: **7/7 PASS**, exit code `0`
 
