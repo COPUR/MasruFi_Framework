@@ -5,27 +5,27 @@
 - **Kaneo Card:** `MSF-20` (`[MVP2-MSF]`)
 - **Locked Grader Verification (`shasum -a 256 -c .eval.sha256`):**
   - `e2e/msf-j1-sign.mjs`: `OK` (`39c563fe3fba1b2c3dfb8cff20e073986f4d17f6ce8ad03417d5a366e9ddca59`)
-  - `src/test/resources/features/msf/04_msf_j1_sign.feature`: `OK` (`31f2c302c5455b578bca6a06d255b2a5a8266a29` — full sha verified via `.eval.sha256`)
+  - `src/test/resources/features/msf/04_msf_j1_sign.feature`: `OK` (`31f2c302c5455b578bca6a06d255b2a5a8266a06d8553f46febb5e43192d32ac1088495185f34a92`)
 
 ## Clean-Shell UI Journey Verification (Real Browser + Local OIDC + FAPI2/DPoP)
 
 1. **MVP-2 Journey (`MSF-J1-SIGN`):**
    - Command:
      ```bash
-     cd /Users/alicopur/grok-handover/worktrees/msf-mvp2 && MSF_BASE_URL=http://127.0.0.1:18200 node e2e/msf-j1-sign.mjs
+     cd /Users/alicopur/grok-handover/worktrees/msf-mvp2 && BASE_URL=http://127.0.0.1:18200 AUTH_CREDS_FILE=/Users/alicopur/grok-handover/deploy/msf-deliverable/operator.credentials node e2e/msf-j1-sign.mjs
      ```
-   - Result: **6/6 PASS** (`S1`..`S6`), exit code `0`
+   - Result: **6/6 PASS** (`0 -> 1`), exit code `0`
    - Verified flows:
-     - `S1`: `ROLE_MSF_AGENT` blocked from customer signature (`403`) via `#agentSignAttemptBtn`
-     - `S2`: Repayment schedule blocked before customer signature (`409`) via `#scheduleBtn`
-     - `S3`: `ROLE_HUMAN_SIGNER` (`human-signer-01`) signs Murabaha contract (`caseId=mrb-0ad3bfb9-574`) and repayment schedule generates (`108000.00 AED`)
-     - `S4`: Audit/decision trail reflects `ROLE_HUMAN_SIGNER` authorization after sign
-     - `S5`: Sharia screening prohibited asset (`alcohol` against `SB-MUR-2026.1`) transitions fail-closed (`SHARIA_REJECTED` / `409`)
-     - `S6`: Sharia screening `DRAFT` rulebook (`car` against `SB-MUR-2025.0-DRAFT`) fails closed (`REQUESTED` / `422`)
+     - `S1_agent_dpop_prepare`: Agent authenticates via FAPI2/DPoP and prepares Murabaha contract (`caseId=mrb-0ad3bfb9-574`)
+     - `S2_agent_cannot_sign_403`: `ROLE_MSF_AGENT` blocked from customer signature (`403`) via `#agentSignAttemptBtn`
+     - `S3_schedule_refused_before_sign_409`: Repayment schedule blocked before customer signature (`409`) via `#preSignScheduleAttemptBtn`
+     - `S4_human_sign_then_schedule_ok`: `ROLE_HUMAN_SIGNER` (`human-signer-01`) signs Murabaha contract, repayment schedule generates (`108000.00 AED`), and audit/outbox reflects human signer authorization
+     - `S5_sharia_prohibited_asset_rejected`: Sharia screening prohibited asset (`alcohol` against `SB-MUR-2026.1`) via `#runShariaCheckBtn` transitions fail-closed (`SHARIA_REJECTED` / `409`)
+     - `S6_sharia_draft_catalogue_blocked`: Sharia screening `DRAFT` rulebook (`car` against `SB-MUR-2025.0-DRAFT`) via `#runShariaCheckBtn` fails closed (`REQUESTED` / `422`)
 2. **MVP-1 Regression Journey:**
    - Command:
      ```bash
-     cd /Users/alicopur/grok-handover/worktrees/msf-mvp2 && MSF_BASE_URL=http://127.0.0.1:18200 node e2e/murabaha-journey.mjs
+     cd /Users/alicopur/grok-handover/worktrees/msf-mvp2 && BASE_URL=http://127.0.0.1:18200 AUTH_CREDS_FILE=/Users/alicopur/grok-handover/deploy/msf-deliverable/operator.credentials node e2e/murabaha-journey.mjs
      ```
    - Result: **7/7 PASS**, exit code `0`
 
