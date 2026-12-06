@@ -7,7 +7,7 @@
     "test:journey": "node murabaha-journey.mjs"
   },
   "dependencies": {
-    "@playwright/test": "1.52.0",
-    "playwright": "1.52.0"
+    "@playwright/test": "1.65.2",
+    "playwright": "1.65.2"
   }
 }
