@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   regression:
-    name: MVP Acceptance & Shippability Score
+    name: MVP Cumulative Acceptance & Regression Gate
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -35,6 +35,13 @@ jobs:
             exit 1
           fi
 
+      - name: Verify cumulative regression manifest and locked graders
+        run: |
+          test -s regression/MVP-2.manifest
+          grep -q 'MSF-J1' regression/MVP-2.manifest
+          grep -q 'MSF-J1-SIGN' regression/MVP-2.manifest
+          sha256sum -c .eval.sha256
+
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -46,12 +53,12 @@ jobs:
         with:
           gradle-version: '8.14.2'
 
-      - name: Run MSF acceptance suite against Testcontainers (PR smoke + family)
+      - name: Run MSF cumulative acceptance suite against Testcontainers (@mvp or @mvp2)
         if: github.event_name == 'pull_request'
         run: |
           gradle test \
             --tests com.masrufi.framework.acceptance.RunMsfAcceptanceSuite \
-            -Dcucumber.filter.tags='(@mvp and @smoke) or @msf' \
+            -Dcucumber.filter.tags='@mvp or @mvp2' \
             --no-daemon
 
       - name: Run full nightly MVP acceptance suite against Testcontainers
