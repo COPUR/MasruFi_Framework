@@ -1,9 +1,9 @@
-# Repo: COPUR/MasruFi_Framework, PR #3 OPEN (feat/msf-15-murabaha-journey @07974c00), not on main yet
+# Repo: COPUR/MasruFi_Framework, MVP-1 merged on main (#3, #4, #8, #9 merged; live at http://127.0.0.1:18200/dashboard/)
 #   docs/contracts/openapi/msf-murabaha-v1.yaml: POST /api/v1/msf/murabaha/requests, POST .../{caseId}/screen,
 #   POST .../{caseId}/contract, POST .../{caseId}/sign, POST .../{caseId}/schedule, GET .../{caseId}, GET /api/v1/msf/murabaha/outbox
 #   docs/contracts/asyncapi/msf-murabaha-events-v1.yaml: evt.msf.murabaha.requested.v1, .sharia-screened.v1, .contract-prepared.v1,
 #   .contract-signed.v1, .schedule-generated.v1, .audit.v1 (channel amanahfi.islamic.events)
-# Kaneo: MSF-15 (MSF-J epic, in review), MSF-12 (integration tests)
+# Kaneo: MSF-15 (MSF-J1), MSF-17 (dashboard + E2E), MSF-12 (integration tests)
 # Steps v1.1 (STEP-CHANGES-v1.1.md): @e2e Given steps drive the real API in order (no fixture shortcuts)
 @mvp @msf @MSF-J1 @UC-LN-19
 Feature: Murabaha financing journey
@@ -68,9 +68,9 @@ Feature: Murabaha financing journey
     When the same request is retried
     Then the retry returns the original outcome without a second side effect
 
-  @p1 @e2e @mvp-v0.3
+  @p1 @e2e @mvp-v0.3 @gap
   Scenario: Mandate revoked mid-journey cancels the case (compensation)
-    # GAP: PR #3 has mandate revoke (POST /api/v1/msf/mandates/{mandateId}/revoke) but no case cancellation endpoint or event
+    # GAP: main has mandate revoke (POST /api/v1/msf/mandates/{mandateId}/revoke) but no case cancellation endpoint or CANCELLED transition yet
     Given a murabaha contract has been prepared for case "CASE-4"
     When mandate "M-1" is revoked before signature
     Then case "CASE-4" has status "CANCELLED"

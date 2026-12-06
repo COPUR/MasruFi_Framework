@@ -70,7 +70,12 @@ class LocalOidcAndOperatorUiIntegrationTest {
         MvcResult dash = mockMvc.perform(get("/dashboard/"))
             .andExpect(status().isOk())
             .andReturn();
-        assertTrue(dash.getResponse().getContentAsString().contains("MasruFi Murabaha Operator"));
+        String dashHtml = dash.getResponse().getContentAsString();
+        assertTrue(dashHtml.contains("MasruFi Murabaha Operator"));
+        assertTrue(dashHtml.contains("id=\"agentSignAttemptBtn\""));
+        assertTrue(dashHtml.contains("id=\"preSignScheduleAttemptBtn\""));
+        assertTrue(dashHtml.contains("id=\"shariaAssetInput\""));
+        assertTrue(dashHtml.contains("id=\"runShariaCheckBtn\""));
 
         // 3. OIDC discovery and JWKS endpoints expose public key only
         MvcResult oidc = mockMvc.perform(get("/.well-known/openid-configuration"))
