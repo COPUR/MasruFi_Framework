@@ -300,6 +300,87 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/msf/murabaha/requests/{caseId}/instalments/{installmentNumber}/pay:
+    post:
+      operationId: payMurabahaInstallment
+      tags:
+        - MurabahaJourney
+      summary: Step 6 - Pay scheduled Murabaha instalment without riba (late charge segregated to charity only)
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/InstallmentNumberPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayInstallmentRequest"
+      responses:
+        "201":
+          description: Instalment paid idempotently without interest accrual.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstallmentPaymentResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/msf/murabaha/requests/{caseId}/settle:
+    post:
+      operationId: settleMurabahaEarly
+      tags:
+        - MurabahaJourney
+      summary: Step 7 - Early settlement of signed Murabaha financing case with zero penalty
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EarlySettlementRequest"
+      responses:
+        "200":
+          description: Murabaha case settled early with zero penalty.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EarlySettlementResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
   /api/v1/msf/murabaha/requests/{caseId}:
     get:
       operationId: getMurabahaCase
@@ -375,6 +456,13 @@ components:
       required: true
       schema:
         $ref: "#/components/schemas/Identifier"
+    InstallmentNumberPath:
+      name: installmentNumber
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
     FapiInteractionId:
       name: X-FAPI-Interaction-ID
       in: header
@@ -464,7 +552,9 @@ components:
         - PENDING_HUMAN_SIGNATURE
         - CONTRACT_SIGNED
         - HITL_REJECTED
+        - CANCELLED
         - SCHEDULE_ACTIVE
+        - SETTLED
     CreateMandateRequest:
       type: object
       additionalProperties: false
@@ -666,6 +756,118 @@ components:
         firstDueDate:
           type: string
           format: date
+    PayInstallmentRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        daysLate:
+          type: integer
+          minimum: 0
+    EarlySettlementRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        ruleVersion:
+          type:
+            - string
+            - "null"
+    InstallmentPaymentResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - caseId
+        - paymentId
+        - installmentNumber
+        - status
+        - amountDueMinor
+        - amountPaidMinor
+        - daysLate
+        - lateChargeMinor
+        - charityDonationMinor
+        - servicerIncomeMinor
+        - interestAccruedMinor
+        - outstandingBalanceMinor
+        - currency
+        - paidAt
+      properties:
+        caseId:
+          $ref: "#/components/schemas/Identifier"
+        paymentId:
+          $ref: "#/components/schemas/Identifier"
+        installmentNumber:
+          type: integer
+          minimum: 1
+        status:
+          $ref: "#/components/schemas/CaseStatus"
+        amountDueMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        amountPaidMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        daysLate:
+          type: integer
+          minimum: 0
+        lateChargeMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        charityDonationMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        servicerIncomeMinor:
+          type: integer
+          format: int64
+          const: 0
+        interestAccruedMinor:
+          type: integer
+          format: int64
+          const: 0
+        outstandingBalanceMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+        paidAt:
+          type: string
+          format: date-time
+    EarlySettlementResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - caseId
+        - status
+        - settlementAmountMinor
+        - earlySettlementPenaltyMinor
+        - outstandingBalanceMinor
+        - currency
+        - settledAt
+      properties:
+        caseId:
+          $ref: "#/components/schemas/Identifier"
+        status:
+          $ref: "#/components/schemas/CaseStatus"
+        settlementAmountMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        earlySettlementPenaltyMinor:
+          type: integer
+          format: int64
+          const: 0
+        outstandingBalanceMinor:
+          type: integer
+          format: int64
+          const: 0
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+        settledAt:
+          type: string
+          format: date-time
     InstallmentItem:
       type: object
       additionalProperties: false
@@ -687,6 +889,17 @@ components:
           minimum: 1
         currency:
           $ref: "#/components/schemas/CurrencyCode"
+        status:
+          type: string
+        charityDonationMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        paidAt:
+          type:
+            - string
+            - "null"
+          format: date-time
     MurabahaCaseResponse:
       type: object
       additionalProperties: false
@@ -750,6 +963,27 @@ components:
             - "null"
         humanSignatureRecorded:
           type: boolean
+        outstandingBalanceMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        accruedInterestMinor:
+          type: integer
+          format: int64
+          const: 0
+        charityDonationTotalMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        settlementAmountMinor:
+          type:
+            - integer
+            - "null"
+          format: int64
+        earlySettlementPenaltyMinor:
+          type: integer
+          format: int64
+          const: 0
         screeningNotes:
           type: array
           items:

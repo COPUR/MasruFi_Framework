@@ -75,6 +75,9 @@ class LocalOidcAndOperatorUiIntegrationTest {
         assertTrue(dashHtml.contains("id=\"agentSignAttemptBtn\""));
         assertTrue(dashHtml.contains("id=\"preSignScheduleAttemptBtn\""));
         assertTrue(dashHtml.contains("id=\"revokeMandateBtn\""));
+        assertTrue(dashHtml.contains("id=\"payInstalmentBtn\""));
+        assertTrue(dashHtml.contains("id=\"settleEarlyBtn\""));
+        assertTrue(dashHtml.contains("id=\"outstandingBalanceValue\""));
         assertTrue(dashHtml.contains("id=\"shariaAssetInput\""));
         assertTrue(dashHtml.contains("id=\"runShariaCheckBtn\""));
 
@@ -152,6 +155,7 @@ class LocalOidcAndOperatorUiIntegrationTest {
             .andExpect(status().isOk())
             .andReturn();
         assertTrue(signerRes.getResponse().getContentAsString().contains("ROLE_HUMAN_SIGNER"));
+        assertTrue(signerRes.getResponse().getContentAsString().contains("ROLE_MSF_CUSTOMER"));
 
         // 7. Non-loopback PUBLIC_BASE_URL must fail closed when local-issuer is requested
         LocalOidcProperties prodLike = new LocalOidcProperties();

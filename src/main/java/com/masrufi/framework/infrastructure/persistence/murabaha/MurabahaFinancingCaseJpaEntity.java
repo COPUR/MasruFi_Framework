@@ -80,6 +80,18 @@ public class MurabahaFinancingCaseJpaEntity implements Persistable<String> {
     @Column(name = "installments_json", length = 16000, nullable = false)
     private String installmentsJson;
 
+    @Column(name = "settled_at")
+    private Instant settledAt;
+
+    @Column(name = "settlement_amount_minor")
+    private Long settlementAmountMinor;
+
+    @Column(name = "settlement_penalty_minor", nullable = false)
+    private long settlementPenaltyMinor;
+
+    @Column(name = "early_settlement", nullable = false)
+    private boolean earlySettlement;
+
     @Version
     @Column(name = "version", nullable = false)
     private long version;
@@ -110,6 +122,10 @@ public class MurabahaFinancingCaseJpaEntity implements Persistable<String> {
         Instant signedAt,
         boolean humanSignatureRecorded,
         String installmentsJson,
+        Instant settledAt,
+        Long settlementAmountMinor,
+        long settlementPenaltyMinor,
+        boolean earlySettlement,
         long version,
         boolean isNew
     ) {
@@ -133,6 +149,10 @@ public class MurabahaFinancingCaseJpaEntity implements Persistable<String> {
         this.signedAt = signedAt;
         this.humanSignatureRecorded = humanSignatureRecorded;
         this.installmentsJson = installmentsJson;
+        this.settledAt = settledAt;
+        this.settlementAmountMinor = settlementAmountMinor;
+        this.settlementPenaltyMinor = settlementPenaltyMinor;
+        this.earlySettlement = earlySettlement;
         this.version = version;
         this.isNew = isNew;
     }
@@ -231,6 +251,22 @@ public class MurabahaFinancingCaseJpaEntity implements Persistable<String> {
 
     public String getInstallmentsJson() {
         return installmentsJson;
+    }
+
+    public Instant getSettledAt() {
+        return settledAt;
+    }
+
+    public Long getSettlementAmountMinor() {
+        return settlementAmountMinor;
+    }
+
+    public long getSettlementPenaltyMinor() {
+        return settlementPenaltyMinor;
+    }
+
+    public boolean isEarlySettlement() {
+        return earlySettlement;
     }
 
     public long getVersion() {

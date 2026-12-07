@@ -37,10 +37,11 @@ jobs:
 
       - name: Verify cumulative regression manifest and locked graders
         run: |
-          test -s regression/MVP-3.manifest
-          grep -q 'MSF-J1' regression/MVP-3.manifest
-          grep -q 'MSF-J1-SIGN' regression/MVP-3.manifest
-          grep -q 'MSF-J2-CANCEL' regression/MVP-3.manifest
+          test -s regression/MVP-4.manifest
+          grep -q 'MSF-J1' regression/MVP-4.manifest
+          grep -q 'MSF-J1-SIGN' regression/MVP-4.manifest
+          grep -q 'MSF-J2-CANCEL' regression/MVP-4.manifest
+          grep -q 'MSF-J3-REPAY' regression/MVP-4.manifest
           sha256sum -c .eval.sha256
 
       - name: Set up JDK 21
@@ -54,12 +55,12 @@ jobs:
         with:
           gradle-version: '8.14.2'
 
-      - name: Run MSF cumulative acceptance suite against Testcontainers (@mvp or @mvp2 or @mvp3)
+      - name: Run MSF cumulative acceptance suite against Testcontainers (@mvp or @mvp2 or @mvp3 or @mvp4)
         if: github.event_name == 'pull_request'
         run: |
           gradle test \
             --tests com.masrufi.framework.acceptance.RunMsfAcceptanceSuite \
-            -Dcucumber.filter.tags='@mvp or @mvp2 or @mvp3' \
+            -Dcucumber.filter.tags='@mvp or @mvp2 or @mvp3 or @mvp4' \
             --no-daemon
 
       - name: Run full nightly MVP acceptance suite against Testcontainers
@@ -67,7 +68,7 @@ jobs:
         run: |
           gradle test \
             --tests com.masrufi.framework.acceptance.RunMsfAcceptanceSuite \
-            -Dcucumber.filter.tags='@mvp or @mvp2 or @mvp3 or @regression' \
+            -Dcucumber.filter.tags='@mvp or @mvp2 or @mvp3 or @mvp4 or @regression' \
             --no-daemon
 
       - name: Compute shippability score

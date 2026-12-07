@@ -267,8 +267,68 @@ public class MurabahaJourneyController {
             .body(MurabahaJourneyDtos.MurabahaCaseResponse.from(scheduled));
     }
 
+    @PostMapping(
+        path = "/murabaha/requests/{caseId}/instalments/{installmentNumber}/pay",
+        consumes = MediaType.APPLICATION_JSON_VALUE,
+        produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    @PreAuthorize("hasAnyRole('MSF_CUSTOMER', 'HUMAN_SIGNER')")
+    public ResponseEntity<MurabahaJourneyDtos.InstallmentPaymentResponse> payInstallment(
+        Authentication authentication,
+        @PathVariable("caseId") String caseId,
+        @PathVariable("installmentNumber") int installmentNumber,
+        @RequestHeader("X-FAPI-Interaction-ID") String fapiInteractionId,
+        @RequestHeader("Idempotency-Key") String idempotencyKey,
+        @RequestHeader(value = "traceparent", required = false) String traceparent,
+        @Valid @RequestBody(required = false) MurabahaJourneyDtos.PayInstallmentRequest request
+    ) {
+        HttpHeaders headers = correlationHeaders(fapiInteractionId, traceparent);
+        int daysLate = request != null && request.daysLate() != null ? request.daysLate() : 0;
+        MurabahaJourneyService.InstallmentPaymentResult paid = journeyService.payInstallment(
+            idempotencyKey,
+            fapiInteractionId,
+            headers.getFirst("traceparent"),
+            authentication.getName(),
+            caseId,
+            installmentNumber,
+            daysLate
+        );
+        return ResponseEntity.status(HttpStatus.CREATED)
+            .headers(headers)
+            .body(MurabahaJourneyDtos.InstallmentPaymentResponse.from(paid));
+    }
+
+    @PostMapping(
+        path = "/murabaha/requests/{caseId}/settle",
+        consumes = MediaType.APPLICATION_JSON_VALUE,
+        produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    @PreAuthorize("hasAnyRole('MSF_CUSTOMER', 'HUMAN_SIGNER')")
+    public ResponseEntity<MurabahaJourneyDtos.EarlySettlementResponse> settleEarly(
+        Authentication authentication,
+        @PathVariable("caseId") String caseId,
+        @RequestHeader("X-FAPI-Interaction-ID") String fapiInteractionId,
+        @RequestHeader("Idempotency-Key") String idempotencyKey,
+        @RequestHeader(value = "traceparent", required = false) String traceparent,
+        @Valid @RequestBody(required = false) MurabahaJourneyDtos.EarlySettlementRequest request
+    ) {
+        HttpHeaders headers = correlationHeaders(fapiInteractionId, traceparent);
+        String ruleVersion = request != null ? request.ruleVersion() : null;
+        MurabahaJourneyService.EarlySettlementResult settled = journeyService.settleEarly(
+            idempotencyKey,
+            fapiInteractionId,
+            headers.getFirst("traceparent"),
+            authentication.getName(),
+            caseId,
+            ruleVersion
+        );
+        return ResponseEntity.ok()
+            .headers(headers)
+            .body(MurabahaJourneyDtos.EarlySettlementResponse.from(settled));
+    }
+
     @GetMapping(path = "/murabaha/requests/{caseId}", produces = MediaType.APPLICATION_JSON_VALUE)
-    @PreAuthorize("hasAnyRole('MSF_AGENT', 'HUMAN_SIGNER', 'SHARIA_AUDITOR')")
+    @PreAuthorize("hasAnyRole('MSF_AGENT', 'HUMAN_SIGNER', 'MSF_CUSTOMER', 'SHARIA_AUDITOR')")
     public ResponseEntity<MurabahaJourneyDtos.MurabahaCaseResponse> getCase(
         Authentication authentication,
         @PathVariable("caseId") String caseId,
@@ -279,7 +339,8 @@ public class MurabahaJourneyController {
         MurabahaFinancingCase financingCase = journeyService.getCase(
             caseId,
             authentication.getName(),
-            isShariaAuditor(authentication)
+            isShariaAuditor(authentication),
+            isMsfCustomer(authentication)
         );
         return ResponseEntity.ok()
             .headers(headers)
@@ -287,7 +348,7 @@ public class MurabahaJourneyController {
     }
 
     @GetMapping(path = "/murabaha/outbox", produces = MediaType.APPLICATION_JSON_VALUE)
-    @PreAuthorize("hasAnyRole('MSF_AGENT', 'HUMAN_SIGNER', 'SHARIA_AUDITOR')")
+    @PreAuthorize("hasAnyRole('MSF_AGENT', 'HUMAN_SIGNER', 'MSF_CUSTOMER', 'SHARIA_AUDITOR')")
     public ResponseEntity<MurabahaJourneyDtos.OutboxSnapshotResponse> listOutbox(
         Authentication authentication,
         @RequestParam(value = "caseId", required = false) String caseId,
@@ -298,7 +359,8 @@ public class MurabahaJourneyController {
         List<MurabahaJourneyDtos.OutboxEventView> events = journeyService.getOutboxEvents(
                 caseId,
                 authentication.getName(),
-                isShariaAuditor(authentication)
+                isShariaAuditor(authentication),
+                isMsfCustomer(authentication)
             ).stream()
             .map(MurabahaJourneyDtos.OutboxEventView::from)
             .toList();
@@ -315,6 +377,11 @@ public class MurabahaJourneyController {
     private static boolean isHumanSigner(Authentication authentication) {
         return authentication.getAuthorities().stream()
             .anyMatch(a -> "ROLE_HUMAN_SIGNER".equals(a.getAuthority()));
+    }
+
+    private static boolean isMsfCustomer(Authentication authentication) {
+        return authentication.getAuthorities().stream()
+            .anyMatch(a -> "ROLE_MSF_CUSTOMER".equals(a.getAuthority()) || "ROLE_HUMAN_SIGNER".equals(a.getAuthority()));
     }
 
     private static HttpHeaders correlationHeaders(String fapiInteractionId, String traceparent) {

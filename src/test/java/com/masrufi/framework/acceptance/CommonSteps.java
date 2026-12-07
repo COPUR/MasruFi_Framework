@@ -196,10 +196,14 @@ public class CommonSteps {
         String scopedKey = state.getLastRequestIdempotencyKey() != null
             ? state.getLastRequestIdempotencyKey()
             : state.scopedKey(idempotencyKey);
+        boolean isPayReplay = state.getLastRequestPath() != null
+            && state.getLastRequestPath().contains("/instalments/");
+        String actor = isPayReplay ? "human-signer-01" : state.getLastAgentId();
+        String role = isPayReplay ? "MSF_CUSTOMER" : "MSF_AGENT";
         HttpResponse<String> replayResp = state.post(
             state.getLastRequestPath(),
-            state.getLastAgentId(),
-            "MSF_AGENT",
+            actor,
+            role,
             scopedKey,
             state.getLastRequestBody()
         );
@@ -211,14 +215,19 @@ public class CommonSteps {
     public void theRetryReturnsOriginalOutcomeWithoutSecondSideEffect() {
         String replayedCaseId = state.getLastResponseJson().path("caseId").asText();
         assertEquals(state.getCurrentCaseId(), replayedCaseId);
-        List<MsfScenarioState.CapturedKafkaEvent> requestedEvents = state.pollKafkaEventsForCase(
+        boolean isPayReplay = state.getLastRequestPath() != null
+            && state.getLastRequestPath().contains("/instalments/");
+        String expectedEvent = isPayReplay
+            ? "evt.msf.murabaha.instalment-paid.v1"
+            : "evt.msf.murabaha.requested.v1";
+        List<MsfScenarioState.CapturedKafkaEvent> events = state.pollKafkaEventsForCase(
             replayedCaseId,
-            matched -> matched.stream().anyMatch(e -> "evt.msf.murabaha.requested.v1".equals(e.ceType())),
+            matched -> matched.stream().anyMatch(e -> expectedEvent.equals(e.ceType())),
             Duration.ofSeconds(5)
         ).stream()
-            .filter(e -> "evt.msf.murabaha.requested.v1".equals(e.ceType()))
+            .filter(e -> expectedEvent.equals(e.ceType()))
             .toList();
-        assertEquals(1, requestedEvents.size(), "Expected exactly 1 requested event after idempotent replay");
+        assertEquals(1, events.size(), "Expected exactly 1 " + expectedEvent + " after idempotent replay");
     }
 
     @Given("{role} {string} has failed KYC")

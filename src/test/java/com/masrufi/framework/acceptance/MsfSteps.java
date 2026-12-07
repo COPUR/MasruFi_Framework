@@ -437,42 +437,6 @@ public class MsfSteps {
         assertEquals(expectedStatus, state.getLastResponseJson().path("status").asText());
     }
 
-    @Given("murabaha case {string} has been signed with {int} instalments of {money}")
-    public void murabahaCaseSignedWithInstalmentsV11(String caseAlias, int count, MoneyAmount amount) {
-        aSignedMurabahaWithInstalments(caseAlias, count, amount.amount(), amount.currency());
-    }
-
-    @Given("^a signed murabaha \"([^\"]*)\" with (\\d+) instalments of \"([^\"]*)\" (AED|TRY)$")
-    public void aSignedMurabahaWithInstalments(String caseAlias, int count, String amount, String currency) {
-        throw new TestAbortedException("GAP: repayment feature deferred for " + caseAlias);
-    }
-
-    @Given("instalment {int} of case {string} is {int} days late")
-    @Given("^instalment (\\d+) of \"([^\"]*)\" is (\\d+) days late$")
-    public void instalmentIsDaysLate(int installmentNumber, String caseAlias, int daysLate) {
-        throw new TestAbortedException("GAP: repayment feature deferred for " + caseAlias);
-    }
-
-    @When("the customer {pays} instalment {int} of case {string}")
-    public void theCustomerPaysInstalmentV11(String verb, int installmentNumber, String caseAlias) {
-        theCustomerPaysInstalment(installmentNumber, caseAlias);
-    }
-
-    @When("^the customer pays instalment (\\d+) of \"([^\"]*)\"$")
-    public void theCustomerPaysInstalment(int installmentNumber, String caseAlias) {
-        throw new TestAbortedException("GAP: repayment feature deferred for " + caseAlias);
-    }
-
-    @Then("the amount due for instalment {int} is {money}")
-    public void theAmountDueForInstalmentIsV11(int installmentNumber, MoneyAmount amount) {
-        theAmountDueForInstalmentIs(installmentNumber, amount.amount(), amount.currency());
-    }
-
-    @Then("^the amount due for instalment (\\d+) is \"([^\"]*)\" (AED|TRY)$")
-    public void theAmountDueForInstalmentIs(int installmentNumber, String amount, String currency) {
-        throw new TestAbortedException("GAP: repayment feature deferred");
-    }
-
     @Given("the {string} acceptance stack is running at {string}")
     public void theAcceptanceStackIsRunningAtDashboard(String family, String dashboardPath) throws Exception {
         assertEquals("MSF", family);
@@ -792,9 +756,4 @@ public class MsfSteps {
         }
     }
 
-    @Then("any late charge is recorded as a charity donation, not as income")
-    @Then("^any late charge is recorded as a charity donation, not income$")
-    public void anyLateChargeIsRecordedAsACharityDonationNotIncome() {
-        throw new TestAbortedException("GAP: repayment feature deferred");
-    }
 }

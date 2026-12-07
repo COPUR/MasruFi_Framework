@@ -106,18 +106,94 @@ public final class MurabahaJourneyDtos {
         @NotNull LocalDate firstDueDate
     ) {}
 
+    public record PayInstallmentRequest(
+        @Min(0) Integer daysLate
+    ) {}
+
+    public record EarlySettlementRequest(
+        String ruleVersion
+    ) {}
+
     public record InstallmentItem(
         int installmentNumber,
         LocalDate dueDate,
         long amountMinor,
-        String currency
+        String currency,
+        String status,
+        long charityDonationMinor,
+        Instant paidAt
     ) {
         public static InstallmentItem from(MurabahaInstallment inst) {
             return new InstallmentItem(
                 inst.installmentNumber(),
                 inst.dueDate(),
                 inst.amountMinor(),
-                inst.currency()
+                inst.currency(),
+                inst.status(),
+                inst.charityDonationMinor(),
+                inst.paidAt()
+            );
+        }
+    }
+
+    public record InstallmentPaymentResponse(
+        String caseId,
+        String paymentId,
+        int installmentNumber,
+        MurabahaCaseStatus status,
+        long amountDueMinor,
+        long amountPaidMinor,
+        int daysLate,
+        long lateChargeMinor,
+        long charityDonationMinor,
+        long servicerIncomeMinor,
+        long interestAccruedMinor,
+        long outstandingBalanceMinor,
+        String currency,
+        Instant paidAt
+    ) {
+        public static InstallmentPaymentResponse from(
+            com.masrufi.framework.application.murabaha.MurabahaJourneyService.InstallmentPaymentResult r
+        ) {
+            return new InstallmentPaymentResponse(
+                r.caseId(),
+                r.paymentId(),
+                r.installmentNumber(),
+                r.status(),
+                r.amountDueMinor(),
+                r.amountPaidMinor(),
+                r.daysLate(),
+                r.lateChargeMinor(),
+                r.charityDonationMinor(),
+                r.servicerIncomeMinor(),
+                r.interestAccruedMinor(),
+                r.outstandingBalanceMinor(),
+                r.currency(),
+                r.paidAt()
+            );
+        }
+    }
+
+    public record EarlySettlementResponse(
+        String caseId,
+        MurabahaCaseStatus status,
+        long settlementAmountMinor,
+        long earlySettlementPenaltyMinor,
+        long outstandingBalanceMinor,
+        String currency,
+        Instant settledAt
+    ) {
+        public static EarlySettlementResponse from(
+            com.masrufi.framework.application.murabaha.MurabahaJourneyService.EarlySettlementResult r
+        ) {
+            return new EarlySettlementResponse(
+                r.caseId(),
+                r.status(),
+                r.settlementAmountMinor(),
+                r.earlySettlementPenaltyMinor(),
+                r.outstandingBalanceMinor(),
+                r.currency(),
+                r.settledAt()
             );
         }
     }
@@ -140,6 +216,11 @@ public final class MurabahaJourneyDtos {
         String humanSignerId,
         String signatureReference,
         boolean humanSignatureRecorded,
+        long outstandingBalanceMinor,
+        long accruedInterestMinor,
+        long charityDonationTotalMinor,
+        Long settlementAmountMinor,
+        long earlySettlementPenaltyMinor,
         List<String> screeningNotes,
         List<InstallmentItem> installments
     ) {
@@ -162,6 +243,11 @@ public final class MurabahaJourneyDtos {
                 financingCase.getHumanSignerId(),
                 financingCase.getSignatureReference(),
                 financingCase.isHumanSignatureRecorded(),
+                financingCase.getOutstandingBalanceMinor(),
+                financingCase.getAccruedInterestMinor(),
+                financingCase.getCharityDonationTotalMinor(),
+                financingCase.getSettlementAmountMinor(),
+                financingCase.getSettlementPenaltyMinor(),
                 financingCase.getScreeningNotes(),
                 financingCase.getInstallments().stream().map(InstallmentItem::from).toList()
             );

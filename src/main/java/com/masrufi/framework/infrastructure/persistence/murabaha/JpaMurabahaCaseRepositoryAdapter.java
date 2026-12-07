@@ -51,6 +51,10 @@ public class JpaMurabahaCaseRepositoryAdapter implements MurabahaCaseRepositoryP
             c.getSignedAt(),
             c.isHumanSignatureRecorded(),
             toJson(c.getInstallments()),
+            c.getSettledAt(),
+            c.getSettlementAmountMinor(),
+            c.getSettlementPenaltyMinor(),
+            c.isEarlySettlement(),
             c.getVersion(),
             isNew
         );
@@ -95,6 +99,10 @@ public class JpaMurabahaCaseRepositoryAdapter implements MurabahaCaseRepositoryP
             e.getSignedAt(),
             e.isHumanSignatureRecorded(),
             readJson(e.getInstallmentsJson(), INSTALLMENT_LIST),
+            e.getSettledAt(),
+            e.getSettlementAmountMinor(),
+            e.getSettlementPenaltyMinor(),
+            e.isEarlySettlement(),
             e.getVersion()
         );
     }

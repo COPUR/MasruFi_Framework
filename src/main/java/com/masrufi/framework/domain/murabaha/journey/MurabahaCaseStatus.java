@@ -8,5 +8,6 @@ public enum MurabahaCaseStatus {
     CONTRACT_SIGNED,
     HITL_REJECTED,
     CANCELLED,
-    SCHEDULE_ACTIVE
+    SCHEDULE_ACTIVE,
+    SETTLED
 }

@@ -32,6 +32,10 @@ public class MurabahaFinancingCase {
     private Instant signedAt;
     private boolean humanSignatureRecorded;
     private List<MurabahaInstallment> installments = List.of();
+    private Instant settledAt;
+    private Long settlementAmountMinor;
+    private long settlementPenaltyMinor;
+    private boolean earlySettlement;
     private long version;
 
     private MurabahaFinancingCase(
@@ -118,6 +122,40 @@ public class MurabahaFinancingCase {
         List<MurabahaInstallment> installments,
         long version
     ) {
+        return rehydrate(
+            caseId, mandateId, customerId, assetCategory, assetDescription, supplierRef,
+            costPriceMinor, markupMinor, currency, installmentCount, shariaRuleVersion,
+            status, screeningNotes, assetAcquisitionRef, humanSignerId, signatureReference,
+            signedAt, humanSignatureRecorded, installments, null, null, 0L, false, version
+        );
+    }
+
+    public static MurabahaFinancingCase rehydrate(
+        String caseId,
+        String mandateId,
+        String customerId,
+        String assetCategory,
+        String assetDescription,
+        String supplierRef,
+        long costPriceMinor,
+        long markupMinor,
+        String currency,
+        int installmentCount,
+        String shariaRuleVersion,
+        MurabahaCaseStatus status,
+        List<String> screeningNotes,
+        String assetAcquisitionRef,
+        String humanSignerId,
+        String signatureReference,
+        Instant signedAt,
+        boolean humanSignatureRecorded,
+        List<MurabahaInstallment> installments,
+        Instant settledAt,
+        Long settlementAmountMinor,
+        long settlementPenaltyMinor,
+        boolean earlySettlement,
+        long version
+    ) {
         MurabahaFinancingCase financingCase = new MurabahaFinancingCase(
             caseId,
             mandateId,
@@ -139,6 +177,10 @@ public class MurabahaFinancingCase {
         financingCase.signedAt = signedAt;
         financingCase.humanSignatureRecorded = humanSignatureRecorded;
         financingCase.installments = installments == null ? List.of() : List.copyOf(installments);
+        financingCase.settledAt = settledAt;
+        financingCase.settlementAmountMinor = settlementAmountMinor;
+        financingCase.settlementPenaltyMinor = settlementPenaltyMinor;
+        financingCase.earlySettlement = earlySettlement;
         financingCase.version = version;
         return financingCase;
     }
@@ -242,6 +284,155 @@ public class MurabahaFinancingCase {
         return false;
     }
 
+    /**
+     * Pays a scheduled instalment without interest or bank late-fee income; any late charge is segregated to charity.
+     */
+    public PaidInstallmentOutcome payInstallment(int installmentNumber, int daysLate, Instant paidAt) {
+        Objects.requireNonNull(paidAt, "paidAt must not be null");
+        if (daysLate < 0) {
+            throw new IllegalArgumentException("daysLate must not be negative");
+        }
+        if (status != MurabahaCaseStatus.SCHEDULE_ACTIVE || !humanSignatureRecorded) {
+            throw new MurabahaStateConflictException(
+                "schedule_active_required",
+                "Signed active repayment schedule is mandatory before paying an instalment"
+            );
+        }
+        if (installmentNumber < 1 || installmentNumber > installments.size()) {
+            throw new MurabahaStateConflictException(
+                "installment_not_found",
+                "Installment " + installmentNumber + " is outside scheduled range"
+            );
+        }
+        List<MurabahaInstallment> updated = new ArrayList<>(installments);
+        MurabahaInstallment target = updated.get(installmentNumber - 1);
+        if ("PAID".equalsIgnoreCase(target.status())) {
+            throw new MurabahaStateConflictException(
+                "installment_already_paid",
+                "Installment " + installmentNumber + " is already paid"
+            );
+        }
+        long charityMinor = daysLate > 0 ? Math.min(5_000L, Math.max(1_000L, daysLate * 500L)) : 0L;
+        updated.set(
+            installmentNumber - 1,
+            new MurabahaInstallment(
+                target.installmentNumber(),
+                target.dueDate(),
+                target.amountMinor(),
+                target.currency(),
+                "PAID",
+                charityMinor,
+                paidAt
+            )
+        );
+        this.installments = List.copyOf(updated);
+        if (getOutstandingBalanceMinor() == 0L) {
+            this.status = MurabahaCaseStatus.SETTLED;
+            this.settledAt = paidAt;
+            this.settlementAmountMinor = target.amountMinor();
+            this.settlementPenaltyMinor = 0L;
+            this.earlySettlement = false;
+        }
+        return new PaidInstallmentOutcome(
+            installmentNumber,
+            target.amountMinor(),
+            target.amountMinor(),
+            charityMinor,
+            charityMinor,
+            0L,
+            0L,
+            getOutstandingBalanceMinor(),
+            currency,
+            paidAt
+        );
+    }
+
+    /**
+     * Settles all remaining unpaid instalments at exact remaining principal+markup with zero early-settlement penalty.
+     */
+    public long settleEarly(ShariaBoardRuleCatalog catalog, String ruleVersion, Instant settledAt) {
+        Objects.requireNonNull(catalog, "catalog must not be null");
+        Objects.requireNonNull(settledAt, "settledAt must not be null");
+        if (status != MurabahaCaseStatus.SCHEDULE_ACTIVE || !humanSignatureRecorded) {
+            throw new MurabahaStateConflictException(
+                "schedule_active_required",
+                "Signed active repayment schedule is mandatory before early settlement"
+            );
+        }
+        String effectiveRule = (ruleVersion == null || ruleVersion.isBlank()) ? shariaRuleVersion : ruleVersion;
+        ShariaBoardRuleSet ruleSet = catalog.findByVersion(effectiveRule)
+            .orElseThrow(() -> new ShariaComplianceException("Unknown Sharia board rule version: " + effectiveRule));
+        if (ruleSet.boardApprovalStatus() != ShariaBoardRuleSet.BoardApprovalStatus.APPROVED
+            || !ruleSet.requireFixedNonCompoundingPrice()) {
+            throw new ShariaComplianceException("Sharia rule version does not permit riba-free settlement: " + effectiveRule);
+        }
+        long remainingMinor = getOutstandingBalanceMinor();
+        List<MurabahaInstallment> updated = new ArrayList<>(installments.size());
+        for (MurabahaInstallment inst : installments) {
+            if ("PAID".equalsIgnoreCase(inst.status())) {
+                updated.add(inst);
+            } else {
+                updated.add(new MurabahaInstallment(
+                    inst.installmentNumber(),
+                    inst.dueDate(),
+                    inst.amountMinor(),
+                    inst.currency(),
+                    "PAID",
+                    inst.charityDonationMinor(),
+                    settledAt
+                ));
+            }
+        }
+        this.installments = List.copyOf(updated);
+        this.settledAt = settledAt;
+        this.settlementAmountMinor = remainingMinor;
+        this.settlementPenaltyMinor = 0L;
+        this.earlySettlement = true;
+        this.status = MurabahaCaseStatus.SETTLED;
+        return remainingMinor;
+    }
+
+    public long getOutstandingBalanceMinor() {
+        if (status == MurabahaCaseStatus.SETTLED) {
+            return 0L;
+        }
+        if (installments.isEmpty()) {
+            return totalSaleMinor;
+        }
+        long sum = 0L;
+        for (MurabahaInstallment inst : installments) {
+            if (!"PAID".equalsIgnoreCase(inst.status())) {
+                sum += inst.amountMinor();
+            }
+        }
+        return sum;
+    }
+
+    public long getAccruedInterestMinor() {
+        return 0L;
+    }
+
+    public long getCharityDonationTotalMinor() {
+        long sum = 0L;
+        for (MurabahaInstallment inst : installments) {
+            sum += inst.charityDonationMinor();
+        }
+        return sum;
+    }
+
+    public record PaidInstallmentOutcome(
+        int installmentNumber,
+        long amountDueMinor,
+        long amountPaidMinor,
+        long lateChargeMinor,
+        long charityDonationMinor,
+        long servicerIncomeMinor,
+        long interestAccruedMinor,
+        long outstandingBalanceMinor,
+        String currency,
+        Instant paidAt
+    ) {}
+
     public String getCaseId() {
         return caseId;
     }
@@ -320,6 +511,22 @@ public class MurabahaFinancingCase {
 
     public List<MurabahaInstallment> getInstallments() {
         return installments;
+    }
+
+    public Instant getSettledAt() {
+        return settledAt;
+    }
+
+    public Long getSettlementAmountMinor() {
+        return settlementAmountMinor;
+    }
+
+    public long getSettlementPenaltyMinor() {
+        return settlementPenaltyMinor;
+    }
+
+    public boolean isEarlySettlement() {
+        return earlySettlement;
     }
 
     public long getVersion() {
