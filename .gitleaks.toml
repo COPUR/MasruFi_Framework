@@ -1,0 +1,21 @@
+# Scoped allowlist for documentation examples.
+# Demo Kubernetes secret values were replaced with placeholders.
+# Remaining hits are API/FAPI/OAuth documentation samples (example.com, YOUR_TOKEN,
+# truncated JWTs, localhost curl), not live credentials.
+
+title = "MasruFi_Framework"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Documentation-only OAuth/DPoP/FAPI examples and localhost curl placeholders"
+paths = [
+  '''docs/API_REFERENCE_GUIDE.md''',
+  '''docs/API_DOCUMENTATION.md''',
+  '''docs/API-Documentation.md''',
+  '''docs/guides/README-Enhanced-Enterprise.md''',
+  '''docs/security-architecture/compliance/FAPI_MCP_LLM_INTERFACE_SUMMARY.md''',
+  '''docs/security-architecture/Security-Architecture-Overview.md''',
+  '''docs/infrastructure-architecture/Infrastructure-Architecture-Guide.md''',
+]
