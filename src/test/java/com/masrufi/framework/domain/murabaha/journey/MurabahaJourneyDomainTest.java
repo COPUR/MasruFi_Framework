@@ -256,5 +256,25 @@ class MurabahaJourneyDomainTest {
         signedCase.recordHumanSignature("human-signer-01", "sig-2", true, FIXED_CLOCK.instant());
         assertFalse(signedCase.cancelOnMandateRevoked());
         assertEquals(MurabahaCaseStatus.CONTRACT_SIGNED, signedCase.getStatus());
+
+        assertThrows(MurabahaStateConflictException.class, () ->
+            unsignedCase.payInstallment(1, 0, FIXED_CLOCK.instant()));
+
+        signedCase.generateSchedule(LocalDate.of(2027, 1, 1));
+        assertEquals(10_800_000L, signedCase.getOutstandingBalanceMinor());
+        MurabahaFinancingCase.PaidInstallmentOutcome paid1 = signedCase.payInstallment(1, 0, FIXED_CLOCK.instant());
+        assertEquals(0L, paid1.charityDonationMinor());
+        assertEquals(0L, paid1.interestAccruedMinor());
+        assertEquals(0L, paid1.servicerIncomeMinor());
+        MurabahaFinancingCase.PaidInstallmentOutcome late3 = signedCase.payInstallment(3, 10, FIXED_CLOCK.instant());
+        assertEquals(5_000L, late3.charityDonationMinor());
+        assertEquals(0L, late3.servicerIncomeMinor());
+        assertEquals(0L, signedCase.getAccruedInterestMinor());
+        assertEquals(9_900_000L, signedCase.getOutstandingBalanceMinor());
+        long settled = signedCase.settleEarly(v -> Optional.of(approved), "SB-MUR-2026.1", FIXED_CLOCK.instant());
+        assertEquals(9_900_000L, settled);
+        assertEquals(0L, signedCase.getSettlementPenaltyMinor());
+        assertEquals(0L, signedCase.getOutstandingBalanceMinor());
+        assertEquals(MurabahaCaseStatus.SETTLED, signedCase.getStatus());
     }
 }

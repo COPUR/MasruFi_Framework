@@ -167,7 +167,7 @@ public class LocalOidcIssuerService {
             && !cfg.getSignerPassword().isBlank()
             && constantTimeEquals(username, cfg.getSignerUsername())
             && constantTimeEquals(password, cfg.getSignerPassword())) {
-            return List.of("ROLE_HUMAN_SIGNER", "ROLE_BORROWER");
+            return List.of("ROLE_HUMAN_SIGNER", "ROLE_MSF_CUSTOMER", "ROLE_BORROWER");
         }
         throw new SecurityException("Invalid operator credentials");
     }

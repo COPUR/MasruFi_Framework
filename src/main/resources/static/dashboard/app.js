@@ -5,6 +5,7 @@
     agentSubject: null,
     mandateId: null,
     caseId: null,
+    nextInstallmentNumber: 1,
   };
 
   const b64u = (buf) => {
@@ -156,7 +157,11 @@
     document.getElementById("signatureRefValue").textContent = "-";
     document.getElementById("guardOutcome").textContent = "-";
     document.getElementById("scheduleTotalValue").textContent = "-";
+    document.getElementById("outstandingBalanceValue").textContent = "-";
     document.getElementById("generateScheduleBtn").disabled = true;
+    document.getElementById("payInstalmentBtn").disabled = true;
+    document.getElementById("settleEarlyBtn").disabled = true;
+    state.nextInstallmentNumber = 1;
     try {
       const session = { token: state.agentToken, dpopKeyPair: state.agentDpop };
       const runTag = crypto.randomUUID().slice(0, 8);
@@ -341,9 +346,68 @@
         `ui-sch-${runTag}`
       );
       const totalMinor = (scheduled.installments || []).reduce((acc, item) => acc + (item.amountMinor || 0), 0);
+      const balanceMinor = scheduled.outstandingBalanceMinor ?? totalMinor;
       document.getElementById("scheduleTotalValue").textContent = `${(totalMinor / 100).toFixed(2)} ${scheduled.currency}`;
+      document.getElementById("outstandingBalanceValue").textContent = `${(balanceMinor / 100).toFixed(2)} ${scheduled.currency}`;
+      state.nextInstallmentNumber = 1;
+      document.getElementById("payInstalmentBtn").disabled = false;
+      document.getElementById("settleEarlyBtn").disabled = false;
       await refreshOutbox();
       document.getElementById("caseStatus").textContent = scheduled.status;
+    } catch (err) {
+      showError("journeyError", err.message);
+    }
+  });
+
+  document.getElementById("payInstalmentBtn").addEventListener("click", async () => {
+    showError("journeyError", "");
+    try {
+      const signerUser = document.getElementById("signerUser").value.trim();
+      const signerPass = document.getElementById("signerPassword").value;
+      const customer = await issueToken(signerUser, signerPass);
+      const runTag = crypto.randomUUID().slice(0, 8);
+      const instNo = state.nextInstallmentNumber || 1;
+      const paid = await fapiCall(
+        { token: customer.token, dpopKeyPair: customer.dpopKeyPair },
+        "POST",
+        `/api/v1/msf/murabaha/requests/${state.caseId}/instalments/${instNo}/pay`,
+        { daysLate: 0 },
+        `ui-pay-${instNo}-${runTag}`
+      );
+      state.nextInstallmentNumber = instNo + 1;
+      await refreshOutbox();
+      document.getElementById("outstandingBalanceValue").textContent =
+        `${((paid.outstandingBalanceMinor ?? 0) / 100).toFixed(2)} ${paid.currency}`;
+      document.getElementById("guardOutcome").textContent =
+        `Paid #${instNo} (${(paid.amountPaidMinor / 100).toFixed(2)} ${paid.currency}, interest=${paid.interestAccruedMinor})`;
+      document.getElementById("caseStatus").textContent = paid.status;
+    } catch (err) {
+      showError("journeyError", err.message);
+    }
+  });
+
+  document.getElementById("settleEarlyBtn").addEventListener("click", async () => {
+    showError("journeyError", "");
+    try {
+      const signerUser = document.getElementById("signerUser").value.trim();
+      const signerPass = document.getElementById("signerPassword").value;
+      const customer = await issueToken(signerUser, signerPass);
+      const runTag = crypto.randomUUID().slice(0, 8);
+      const settled = await fapiCall(
+        { token: customer.token, dpopKeyPair: customer.dpopKeyPair },
+        "POST",
+        `/api/v1/msf/murabaha/requests/${state.caseId}/settle`,
+        { ruleVersion: "SB-MUR-2026.1" },
+        `ui-settle-${runTag}`
+      );
+      await refreshOutbox();
+      document.getElementById("outstandingBalanceValue").textContent =
+        `${((settled.outstandingBalanceMinor ?? 0) / 100).toFixed(2)} ${settled.currency}`;
+      document.getElementById("guardOutcome").textContent =
+        `Settled ${(settled.settlementAmountMinor / 100).toFixed(2)} ${settled.currency} (penalty=${((settled.earlySettlementPenaltyMinor ?? 0) / 100).toFixed(2)})`;
+      document.getElementById("caseStatus").textContent = settled.status;
+      document.getElementById("payInstalmentBtn").disabled = true;
+      document.getElementById("settleEarlyBtn").disabled = true;
     } catch (err) {
       showError("journeyError", err.message);
     }
