@@ -8,10 +8,10 @@ cumulative_cucumber_tags: "@mvp or @mvp2 or @mvp3 or @mvp4"
 zero_tests_deleted_or_weakened: true
 unit_contract_gate_command: "gradle clean check --no-daemon"
 acceptance_gate_command: "gradle test --tests com.masrufi.framework.acceptance.RunMsfAcceptanceSuite -Dcucumber.filter.tags='@mvp or @mvp2 or @mvp3 or @mvp4' --no-daemon"
-jacoco_line_coverage: 93.32% (3743/4011)
+jacoco_line_coverage: 93.36% (3753/4020)
 jacoco_class_coverage: 100.00% (153/153)
-jacoco_branch_coverage: 72.07% (911/1264)
-junit_totals: tests=132, failures=0, errors=0, skipped=12
+jacoco_branch_coverage: 72.44% (920/1270)
+junit_totals: tests=133, failures=0, errors=0, skipped=12
 cucumber_totals: total=39, executed_passed=27, deferred_preexisting=12
 locked_grader_sha256:
   - 3369e8232b36e1c07009e5a07323392b97240691bdf4213f859a52399295a5fc  src/test/resources/features/msf/06_msf_j3_repay.feature
@@ -103,7 +103,7 @@ locked_grader_sha256:
 - com.masrufi.framework.api.ai.AIAssistantRestControllerIntegrationTest | tests=1 | failures=0 | errors=0 | skipped=0 | PASS
 - com.masrufi.framework.api.loan.LoanControllerIntegrationTest | tests=1 | failures=0 | errors=0 | skipped=0 | PASS
 - com.masrufi.framework.api.loan.LoanWaterfallControllerIntegrationTest | tests=1 | failures=0 | errors=0 | skipped=0 | PASS
-- com.masrufi.framework.api.murabaha.MurabahaJourneyIntegrationTest | tests=3 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.api.murabaha.MurabahaJourneyIntegrationTest | tests=4 | failures=0 | errors=0 | skipped=0 | PASS
 - com.masrufi.framework.api.ui.LocalOidcAndOperatorUiIntegrationTest | tests=1 | failures=0 | errors=0 | skipped=0 | PASS
 - com.masrufi.framework.application.ai.AIAssistantApplicationServiceTest | tests=1 | failures=0 | errors=0 | skipped=0 | PASS
 - com.masrufi.framework.application.audit.AuditServiceIntegrationTest | tests=1 | failures=0 | errors=0 | skipped=0 | PASS

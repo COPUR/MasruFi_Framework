@@ -8,6 +8,7 @@ import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseNotFoundExcepti
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseStatus;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaFinancingCase;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaInstallment;
+import com.masrufi.framework.domain.murabaha.journey.MurabahaStateConflictException;
 import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleCatalog;
 import com.masrufi.framework.domain.murabaha.journey.ShariaComplianceException;
 import com.masrufi.framework.domain.murabaha.journey.ShariaScreeningResult;
@@ -627,9 +628,7 @@ public class MurabahaJourneyService {
                 MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
                 AgentMandate mandate = mandateRepository.findById(financingCase.getMandateId())
                     .orElseThrow(() -> new MandateViolationException("Mandate not found: " + financingCase.getMandateId()));
-                if (Objects.equals(actorId, mandate.getAgentId())) {
-                    throw new MandateViolationException("Originating agent cannot perform customer repayment: " + caseId);
-                }
+                assertAuthorizedCustomerOrSigner(financingCase, mandate, actorId, "pay instalment");
 
                 Instant now = clock.instant();
                 MurabahaFinancingCase.PaidInstallmentOutcome paid = financingCase.payInstallment(
@@ -734,9 +733,7 @@ public class MurabahaJourneyService {
                 MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
                 AgentMandate mandate = mandateRepository.findById(financingCase.getMandateId())
                     .orElseThrow(() -> new MandateViolationException("Mandate not found: " + financingCase.getMandateId()));
-                if (Objects.equals(actorId, mandate.getAgentId())) {
-                    throw new MandateViolationException("Originating agent cannot settle customer case: " + caseId);
-                }
+                assertAuthorizedCustomerOrSigner(financingCase, mandate, actorId, "settle case");
 
                 Instant now = clock.instant();
                 long settlementAmountMinor = financingCase.settleEarly(ruleCatalog, effectiveRule, now);
@@ -805,10 +802,7 @@ public class MurabahaJourneyService {
         boolean isOwnerAgent = Objects.equals(principalId, mandate.getAgentId());
         boolean isSigner = financingCase.getHumanSignerId() != null
             && Objects.equals(principalId, financingCase.getHumanSignerId());
-        boolean isCustomer = msfCustomer && (
-            Objects.equals(principalId, financingCase.getCustomerId())
-                || !Objects.equals(principalId, mandate.getAgentId())
-        );
+        boolean isCustomer = msfCustomer && Objects.equals(principalId, financingCase.getCustomerId());
         if (!isOwnerAgent && !isSigner && !isCustomer) {
             throw new MandateViolationException("Caller is not authorized to access case: " + caseId);
         }
@@ -895,6 +889,33 @@ public class MurabahaJourneyService {
             );
         }
         return requireOwnedMandateForUpdate(mandateId, actorId);
+    }
+
+    private void assertAuthorizedCustomerOrSigner(
+        MurabahaFinancingCase financingCase,
+        AgentMandate mandate,
+        String actorId,
+        String action
+    ) {
+        if (Objects.equals(actorId, mandate.getAgentId())) {
+            throw new MandateViolationException(
+                "Originating agent cannot " + action + ": " + financingCase.getCaseId()
+            );
+        }
+        if (!financingCase.isHumanSignatureRecorded()) {
+            throw new MurabahaStateConflictException(
+                "hitl_signature_required",
+                "Cannot " + action + " before human signature is recorded for case: " + financingCase.getCaseId()
+            );
+        }
+        boolean isCaseCustomer = Objects.equals(actorId, financingCase.getCustomerId());
+        boolean isCaseSigner = financingCase.getHumanSignerId() != null
+            && Objects.equals(actorId, financingCase.getHumanSignerId());
+        if (!isCaseCustomer && !isCaseSigner) {
+            throw new MandateViolationException(
+                "Caller is not authorized to " + action + " case: " + financingCase.getCaseId()
+            );
+        }
     }
 
     private void emitAuditEvent(

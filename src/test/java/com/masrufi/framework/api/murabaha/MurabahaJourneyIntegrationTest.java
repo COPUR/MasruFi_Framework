@@ -640,6 +640,174 @@ class MurabahaJourneyIntegrationTest {
         }
     }
 
+    @Test
+    void enforcesBolaIsolationOnCustomerRepaymentSettlementCaseAndOutboxReads() throws Exception {
+        String agentToken = buildSignedJwt("agent-msf-bola", List.of("MSF_AGENT"), AGENT_DPOP_KEY);
+        String humanSignerToken = buildSignedJwt("human-signer-bola", List.of("HUMAN_SIGNER", "MSF_CUSTOMER"), HUMAN_DPOP_KEY);
+        String otherCustomerToken = buildSignedJwt("other-customer-99", List.of("MSF_CUSTOMER"), OTHER_AGENT_DPOP_KEY);
+        String traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            HttpResponse<String> mandateResp = postJson(
+                client,
+                "/api/v1/msf/mandates",
+                agentToken,
+                AGENT_DPOP_KEY,
+                UUID.randomUUID().toString(),
+                "bola-mnd-" + UUID.randomUUID(),
+                traceparent,
+                """
+                {
+                  "agentId": "agent-msf-bola",
+                  "customerId": "cust-bola-01",
+                  "scopes": ["msf:murabaha:request", "msf:murabaha:screen", "msf:murabaha:contract", "msf:murabaha:schedule"],
+                  "maxFinancingMinor": 500000,
+                  "dailyAggregateCapMinor": 1000000,
+                  "currency": "AED",
+                  "allowedAssetCategories": ["VEHICLE"],
+                  "expiresAt": "2027-12-31T23:59:59Z"
+                }
+                """
+            );
+            assertEquals(201, mandateResp.statusCode(), mandateResp.body());
+            String mandateId = jsonMapper.readTree(mandateResp.body()).path("mandateId").asText();
+
+            HttpResponse<String> reqResp = postJson(
+                client,
+                "/api/v1/msf/murabaha/requests",
+                agentToken,
+                AGENT_DPOP_KEY,
+                UUID.randomUUID().toString(),
+                "bola-req-" + UUID.randomUUID(),
+                traceparent,
+                """
+                {
+                  "mandateId": "%s",
+                  "customerId": "cust-bola-01",
+                  "assetCategory": "VEHICLE",
+                  "assetDescription": "Compact EV",
+                  "supplierRef": "sup-bola-1",
+                  "costPriceMinor": 100000,
+                  "proposedMarkupMinor": 8000,
+                  "currency": "AED",
+                  "installmentCount": 4,
+                  "shariaRuleVersion": "SB-MUR-2026.1"
+                }
+                """.formatted(mandateId)
+            );
+            assertEquals(201, reqResp.statusCode(), reqResp.body());
+            String caseId = jsonMapper.readTree(reqResp.body()).path("caseId").asText();
+
+            assertEquals(200, postJson(
+                client,
+                "/api/v1/msf/murabaha/requests/" + caseId + "/screen",
+                agentToken,
+                AGENT_DPOP_KEY,
+                UUID.randomUUID().toString(),
+                "bola-scr-" + UUID.randomUUID(),
+                traceparent,
+                """
+                { "mandateId": "%s", "supplierOwnershipVerified": true, "fixedNonCompoundingPrice": true }
+                """.formatted(mandateId)
+            ).statusCode());
+
+            assertEquals(200, postJson(
+                client,
+                "/api/v1/msf/murabaha/requests/" + caseId + "/contract",
+                agentToken,
+                AGENT_DPOP_KEY,
+                UUID.randomUUID().toString(),
+                "bola-ctr-" + UUID.randomUUID(),
+                traceparent,
+                """
+                { "mandateId": "%s", "assetAcquisitionRef": "acq-bola-01" }
+                """.formatted(mandateId)
+            ).statusCode());
+
+            assertEquals(200, postJson(
+                client,
+                "/api/v1/msf/murabaha/requests/" + caseId + "/sign",
+                humanSignerToken,
+                HUMAN_DPOP_KEY,
+                UUID.randomUUID().toString(),
+                "bola-sign-" + UUID.randomUUID(),
+                traceparent,
+                """
+                { "humanSignerId": "human-signer-bola", "signatureReference": "sig-bola-01", "approved": true }
+                """
+            ).statusCode());
+
+            assertEquals(200, postJson(
+                client,
+                "/api/v1/msf/murabaha/requests/" + caseId + "/schedule",
+                agentToken,
+                AGENT_DPOP_KEY,
+                UUID.randomUUID().toString(),
+                "bola-sched-" + UUID.randomUUID(),
+                traceparent,
+                """
+                { "mandateId": "%s", "firstDueDate": "2027-01-01" }
+                """.formatted(mandateId)
+            ).statusCode());
+
+            // Unrelated customer cannot read case, read case outbox, pay instalment, or settle early (403 CWE-639)
+            assertEquals(403, getJson(
+                client, "/api/v1/msf/murabaha/requests/" + caseId,
+                otherCustomerToken, OTHER_AGENT_DPOP_KEY, UUID.randomUUID().toString(), traceparent
+            ).statusCode());
+            assertEquals(403, getJson(
+                client, "/api/v1/msf/murabaha/outbox?caseId=" + caseId,
+                otherCustomerToken, OTHER_AGENT_DPOP_KEY, UUID.randomUUID().toString(), traceparent
+            ).statusCode());
+            assertEquals(403, postJson(
+                client,
+                "/api/v1/msf/murabaha/requests/" + caseId + "/instalments/1/pay",
+                otherCustomerToken,
+                OTHER_AGENT_DPOP_KEY,
+                UUID.randomUUID().toString(),
+                "bola-other-pay-" + UUID.randomUUID(),
+                traceparent,
+                """
+                { "daysLate": 0 }
+                """
+            ).statusCode());
+            assertEquals(403, postJson(
+                client,
+                "/api/v1/msf/murabaha/requests/" + caseId + "/settle",
+                otherCustomerToken,
+                OTHER_AGENT_DPOP_KEY,
+                UUID.randomUUID().toString(),
+                "bola-other-settle-" + UUID.randomUUID(),
+                traceparent,
+                "{}"
+            ).statusCode());
+
+            // Authorized case signer/customer succeeds
+            assertEquals(201, postJson(
+                client,
+                "/api/v1/msf/murabaha/requests/" + caseId + "/instalments/1/pay",
+                humanSignerToken,
+                HUMAN_DPOP_KEY,
+                UUID.randomUUID().toString(),
+                "bola-owner-pay-" + UUID.randomUUID(),
+                traceparent,
+                """
+                { "daysLate": 0 }
+                """
+            ).statusCode());
+            assertEquals(200, postJson(
+                client,
+                "/api/v1/msf/murabaha/requests/" + caseId + "/settle",
+                humanSignerToken,
+                HUMAN_DPOP_KEY,
+                UUID.randomUUID().toString(),
+                "bola-owner-settle-" + UUID.randomUUID(),
+                traceparent,
+                "{}"
+            ).statusCode());
+        }
+    }
+
     private String baseUrl() {
         return "http://localhost:" + port;
     }
