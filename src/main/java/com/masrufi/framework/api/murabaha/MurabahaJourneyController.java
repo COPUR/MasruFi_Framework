@@ -3,6 +3,8 @@ package com.masrufi.framework.api.murabaha;
 import com.masrufi.framework.application.murabaha.MurabahaJourneyService;
 import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaFinancingCase;
+import com.masrufi.framework.infrastructure.security.DPoPSecured;
+import com.masrufi.framework.infrastructure.security.FAPISecured;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Objects;
@@ -26,6 +28,8 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/v1/msf")
+@DPoPSecured
+@FAPISecured
 public class MurabahaJourneyController {
 
     private final MurabahaJourneyService journeyService;
