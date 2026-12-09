@@ -9,7 +9,7 @@ import java.io.IOException;
 import java.lang.annotation.Annotation;
 import java.net.URI;
 import java.util.Objects;
-import java.util.UUID;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -24,13 +24,21 @@ import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 /**
- * Enforces @DPoPSecured and @FAPISecured controller/method security contracts fail-closed.
+ * Automatically enforces FAPI 2.0 + RFC 9449 DPoP security contracts fail-closed across all
+ * {@code /api/**} endpoints as well as any controller or method annotated with
+ * {@link DPoPSecured} or {@link FAPISecured}.
  */
 @Component
 public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(Fapi2ControllerSecurityInterceptor.class);
     private static final String PROBLEM_BASE = "https://problems.masrufi.example/msf/";
+    private static final Pattern CANONICAL_UUID = Pattern.compile(
+        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    );
+    private static final Pattern NON_ZERO_TRACEPARENT = Pattern.compile(
+        "^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$"
+    );
 
     private final ObjectMapper objectMapper;
     private final AuditService auditService;
@@ -62,16 +70,17 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
             return true;
         }
 
-        boolean dpopRequired = hasAnnotation(handlerMethod, DPoPSecured.class);
-        boolean fapiRequired = hasAnnotation(handlerMethod, FAPISecured.class);
+        boolean apiPath = isApiPath(request.getRequestURI());
+        boolean dpopRequired = apiPath || hasAnnotation(handlerMethod, DPoPSecured.class);
+        boolean fapiRequired = apiPath || hasAnnotation(handlerMethod, FAPISecured.class);
         if (!dpopRequired && !fapiRequired) {
             return true;
         }
 
         String fapiId = request.getHeader("X-FAPI-Interaction-ID");
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
 
         if (dpopRequired) {
-            Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
             String dpopHeader = request.getHeader("DPoP");
             if (authentication == null || !authentication.isAuthenticated() || dpopHeader == null || dpopHeader.isBlank()) {
                 LOGGER.warn(
@@ -80,12 +89,14 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
                     sanitizeForLog(fapiId)
                 );
                 recordViolation(
+                    auditService,
                     request,
                     "INVALID_DPOP_PROOF",
                     "DPoP-bound authentication and DPoP proof header are required",
                     fapiId
                 );
                 writeProblem(
+                    objectMapper,
                     response,
                     HttpStatus.UNAUTHORIZED,
                     "invalid_dpop_proof",
@@ -98,6 +109,8 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
             }
         }
 
+        String authDate = null;
+        String customerIp = null;
         if (fapiRequired) {
             if (!isValidUuid(fapiId)) {
                 LOGGER.warn(
@@ -106,12 +119,14 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
                     sanitizeForLog(fapiId)
                 );
                 recordViolation(
+                    auditService,
                     request,
                     "INVALID_FAPI_INTERACTION_ID",
                     "X-FAPI-Interaction-ID header must be a valid UUID",
                     fapiId
                 );
                 writeProblem(
+                    objectMapper,
                     response,
                     HttpStatus.BAD_REQUEST,
                     "invalid_fapi_interaction_id",
@@ -122,15 +137,17 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
                 );
                 return false;
             }
-            String authDate = request.getHeader("X-FAPI-Auth-Date");
+            authDate = request.getHeader("X-FAPI-Auth-Date");
             if (authDate != null && (authDate.isBlank() || authDate.length() > 64 || containsIsoControl(authDate))) {
                 recordViolation(
+                    auditService,
                     request,
                     "INVALID_FAPI_AUTH_DATE",
                     "X-FAPI-Auth-Date header failed validation",
                     fapiId
                 );
                 writeProblem(
+                    objectMapper,
                     response,
                     HttpStatus.BAD_REQUEST,
                     "invalid_fapi_auth_date",
@@ -141,16 +158,18 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
                 );
                 return false;
             }
-            String customerIp = request.getHeader("X-FAPI-Customer-IP-Address");
+            customerIp = request.getHeader("X-FAPI-Customer-IP-Address");
             if (customerIp != null
                 && (customerIp.isBlank() || customerIp.length() > 64 || containsIsoControl(customerIp))) {
                 recordViolation(
+                    auditService,
                     request,
                     "INVALID_FAPI_CUSTOMER_IP",
                     "X-FAPI-Customer-IP-Address header failed validation",
                     fapiId
                 );
                 writeProblem(
+                    objectMapper,
                     response,
                     HttpStatus.BAD_REQUEST,
                     "invalid_fapi_customer_ip",
@@ -164,10 +183,22 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
             response.setHeader("X-FAPI-Interaction-ID", fapiId);
         }
 
+        String actorId = (authentication != null && authentication.getName() != null && !authentication.getName().isBlank())
+            ? authentication.getName()
+            : null;
+        request.setAttribute(
+            Fapi2SecurityContext.REQUEST_ATTRIBUTE,
+            new Fapi2SecurityContext(fapiId, authDate, customerIp, null, actorId, dpopRequired)
+        );
         return true;
     }
 
-    private void recordViolation(
+    static boolean isApiPath(String requestUri) {
+        return requestUri != null && (requestUri.equals("/api") || requestUri.startsWith("/api/"));
+    }
+
+    static void recordViolation(
+        AuditService auditService,
         HttpServletRequest request,
         String violationType,
         String detail,
@@ -187,35 +218,27 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
             request.getHeader("X-FAPI-Customer-IP-Address"),
             fapiId,
             request.getHeader("User-Agent"),
-            request.getHeader("traceparent")
+            safeAuditTraceparent(request.getHeader("traceparent"))
         );
     }
 
-    private static <A extends Annotation> boolean hasAnnotation(HandlerMethod handlerMethod, Class<A> annotationType) {
+    static <A extends Annotation> boolean hasAnnotation(HandlerMethod handlerMethod, Class<A> annotationType) {
         return AnnotatedElementUtils.hasAnnotation(handlerMethod.getMethod(), annotationType)
             || AnnotatedElementUtils.hasAnnotation(handlerMethod.getBeanType(), annotationType);
     }
 
-    private static boolean isValidUuid(String value) {
-        if (value == null || value.isBlank()) {
-            return false;
-        }
-        try {
-            UUID.fromString(value);
-            return true;
-        } catch (IllegalArgumentException ex) {
-            return false;
-        }
+    static boolean isValidUuid(String value) {
+        return value != null && CANONICAL_UUID.matcher(value).matches();
     }
 
-    private static String sanitizeForLog(String value) {
+    static String sanitizeForLog(String value) {
         if (value == null || value.isBlank()) {
             return "none";
         }
         return value.replaceAll("[\\r\\n\\t]", "_");
     }
 
-    private static boolean containsIsoControl(String value) {
+    static boolean containsIsoControl(String value) {
         for (int i = 0; i < value.length(); i++) {
             if (Character.isISOControl(value.charAt(i))) {
                 return true;
@@ -224,7 +247,15 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
         return false;
     }
 
-    private void writeProblem(
+    static String safeAuditTraceparent(String candidate) {
+        if (candidate != null && NON_ZERO_TRACEPARENT.matcher(candidate).matches()) {
+            return candidate;
+        }
+        return null;
+    }
+
+    static void writeProblem(
+        ObjectMapper objectMapper,
         HttpServletResponse response,
         HttpStatus status,
         String code,
@@ -243,6 +274,9 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
             (fapiId == null || fapiId.isBlank()) ? null : fapiId
         );
         response.setStatus(status.value());
+        if (status == HttpStatus.UNAUTHORIZED) {
+            response.setHeader("WWW-Authenticate", "DPoP");
+        }
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         objectMapper.writeValue(response.getWriter(), problem);
     }

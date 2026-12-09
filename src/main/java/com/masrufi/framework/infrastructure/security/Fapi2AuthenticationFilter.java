@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.net.URI;
 import java.util.List;
 import java.util.Objects;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -21,7 +20,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Fail-closed FAPI 2.0 Bearer JWS + RFC 9449 DPoP + X-FAPI-Interaction-ID authentication filter
- * protecting /api/v1/msf/**, /api/v1/ai/**, and /api/v1/loans/**.
+ * automatically protecting all /api/** endpoints.
  */
 public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
 
@@ -41,10 +40,7 @@ public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
         if (uri == null) {
             return true;
         }
-        boolean protectedPath = uri.startsWith("/api/v1/msf/")
-            || uri.startsWith("/api/v1/ai/")
-            || uri.equals("/api/v1/loans")
-            || uri.startsWith("/api/v1/loans/");
+        boolean protectedPath = Fapi2ControllerSecurityInterceptor.isApiPath(uri);
         return !protectedPath;
     }
 
@@ -168,15 +164,7 @@ public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
     }
 
     private static boolean isValidUuid(String value) {
-        if (value == null || value.isBlank()) {
-            return false;
-        }
-        try {
-            UUID.fromString(value);
-            return true;
-        } catch (IllegalArgumentException ex) {
-            return false;
-        }
+        return Fapi2ControllerSecurityInterceptor.isValidUuid(value);
     }
 
     private void writeProblem(
