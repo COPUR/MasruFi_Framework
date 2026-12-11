@@ -4,6 +4,7 @@ import com.masrufi.framework.api.murabaha.MurabahaProblemDetails;
 import com.masrufi.framework.application.ai.AiAnalysisNotFoundException;
 import com.masrufi.framework.application.service.IdempotencyConflictException;
 import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
+import com.masrufi.framework.infrastructure.security.Fapi2ControllerSecurityInterceptor;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import java.net.URI;
@@ -37,7 +38,7 @@ public class AiAssistantExceptionHandler {
         LOGGER.warn(
             "AI_SECURITY_ACCESS_DENIED path={} fapiInteractionId={} reason={}",
             request.getRequestURI(),
-            request.getHeader("X-FAPI-Interaction-ID"),
+            Fapi2ControllerSecurityInterceptor.sanitizeForLog(request.getHeader("X-FAPI-Interaction-ID")),
             ex.getMessage()
         );
         return build(
@@ -65,7 +66,7 @@ public class AiAssistantExceptionHandler {
         LOGGER.warn(
             "AI_IDEMPOTENCY_CONFLICT path={} fapiInteractionId={}",
             request.getRequestURI(),
-            request.getHeader("X-FAPI-Interaction-ID")
+            Fapi2ControllerSecurityInterceptor.sanitizeForLog(request.getHeader("X-FAPI-Interaction-ID"))
         );
         return build(HttpStatus.CONFLICT, "idempotency_conflict", "Idempotency Conflict", ex.getMessage(), request);
     }
@@ -141,8 +142,11 @@ public class AiAssistantExceptionHandler {
             request.getRequestURI(),
             (fapiId == null || fapiId.isBlank()) ? null : fapiId
         );
-        return ResponseEntity.status(status)
-            .contentType(MediaType.APPLICATION_PROBLEM_JSON)
-            .body(body);
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(status)
+            .contentType(MediaType.APPLICATION_PROBLEM_JSON);
+        if (Fapi2ControllerSecurityInterceptor.isValidUuid(fapiId)) {
+            builder.header("X-FAPI-Interaction-ID", fapiId);
+        }
+        return builder.body(body);
     }
 }
