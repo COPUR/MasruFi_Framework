@@ -1,6 +1,7 @@
 package com.masrufi.framework.api.loan;
 
 import com.masrufi.framework.api.loan.LoanDtos.CreateLoanRequest;
+import com.masrufi.framework.api.loan.LoanDtos.LoanPaymentHistoryResponse;
 import com.masrufi.framework.api.loan.LoanDtos.LoanPaymentReceiptResponse;
 import com.masrufi.framework.api.loan.LoanDtos.LoanSummaryResponse;
 import com.masrufi.framework.api.loan.LoanDtos.ProcessLoanPaymentRequest;
@@ -139,6 +140,29 @@ public class LoanController {
         return ResponseEntity.ok()
             .headers(correlationHeaders(fapiInteractionId, resolvedTraceparent))
             .body(loans);
+    }
+
+    @GetMapping(path = "/{loanId}/payments", produces = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'BORROWER', 'LOAN_OFFICER', 'UNDERWRITER', 'ADMIN')")
+    public ResponseEntity<LoanPaymentHistoryResponse> getLoanPaymentHistory(
+        Authentication authentication,
+        @PathVariable("loanId") @NotBlank String loanId,
+        @RequestHeader("X-FAPI-Interaction-ID") @NotBlank @Pattern(regexp = UUID_REGEX, message = UUID_MSG) String fapiInteractionId,
+        @RequestHeader(value = "X-FAPI-Customer-IP-Address", required = false) String customerIpAddress,
+        @RequestHeader(value = "traceparent", required = false) String traceparent
+    ) {
+        String resolvedTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
+        LoanPaymentHistoryResponse history = loanOrchestrationService.getLoanPaymentHistory(
+            loanId,
+            authentication.getName(),
+            hasPrivilegedRole(authentication),
+            fapiInteractionId,
+            customerIpAddress,
+            resolvedTraceparent
+        );
+        return ResponseEntity.ok()
+            .headers(correlationHeaders(fapiInteractionId, resolvedTraceparent))
+            .body(history);
     }
 
     @PostMapping(

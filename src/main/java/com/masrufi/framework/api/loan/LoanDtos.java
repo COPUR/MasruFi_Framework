@@ -12,37 +12,45 @@ import com.masrufi.framework.application.waterfall.WaterfallAllocationResult;
 import com.masrufi.framework.domain.common.Money;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 /**
  * Immutable DTOs for the FAPI 2.0 + DPoP secured hexagonal Qard Hassan loan API.
  */
 public final class LoanDtos {
 
+    private static final String ID_PATTERN = "^[a-zA-Z0-9._:-]{1,64}$";
+    private static final String CURRENCY_PATTERN = "^[A-Za-z]{3}$";
+    private static final String SAFE_TEXT_PATTERN = "^[^\\p{Cntrl}]*$";
+
     private LoanDtos() {}
 
     public record LoanAssetDto(
-        @NotBlank @Size(max = 64) String type,
-        @NotBlank @Size(max = 32) String ticker,
-        @NotNull @DecimalMin(value = "0.01") BigDecimal quantity
+        @NotBlank @Size(max = 64) @Pattern(regexp = SAFE_TEXT_PATTERN) String type,
+        @NotBlank @Size(max = 32) @Pattern(regexp = ID_PATTERN) String ticker,
+        @NotNull @DecimalMin(value = "0.01") @Digits(integer = 15, fraction = 8) BigDecimal quantity
     ) {}
 
     public record CreateLoanRequest(
-        @NotBlank @Size(max = 64) String lenderId,
-        @NotBlank @Size(max = 64) String borrowerId,
+        @NotBlank @Size(max = 64) @Pattern(regexp = ID_PATTERN) String lenderId,
+        @NotBlank @Size(max = 64) @Pattern(regexp = ID_PATTERN) String borrowerId,
         @Valid @NotNull LoanAssetDto asset,
-        @NotNull @DecimalMin(value = "0.01") BigDecimal principalAmount,
-        @NotBlank @Size(min = 3, max = 3) String currency,
+        @NotNull @DecimalMin(value = "0.01") @Digits(integer = 15, fraction = 2) BigDecimal principalAmount,
+        @NotBlank @Size(min = 3, max = 3) @Pattern(regexp = CURRENCY_PATTERN) String currency,
         @NotNull LocalDate repaymentDate,
-        @NotBlank @Size(max = 255) String purpose
+        @NotBlank @Size(max = 255) @Pattern(regexp = SAFE_TEXT_PATTERN) String purpose
     ) {}
 
     public record MoneyDto(BigDecimal amount, String currency) {
@@ -78,10 +86,10 @@ public final class LoanDtos {
     }
 
     public record ProcessLoanPaymentRequest(
-        @NotBlank @Size(max = 64) String payerId,
-        @NotNull @DecimalMin(value = "0.01") BigDecimal amount,
-        @NotBlank @Size(min = 3, max = 3) String currency,
-        @Size(max = 128) String paymentReference
+        @NotBlank @Size(max = 64) @Pattern(regexp = ID_PATTERN) String payerId,
+        @NotNull @DecimalMin(value = "0.01") @Digits(integer = 15, fraction = 2) BigDecimal amount,
+        @NotBlank @Size(min = 3, max = 3) @Pattern(regexp = CURRENCY_PATTERN) String currency,
+        @Size(max = 128) @Pattern(regexp = SAFE_TEXT_PATTERN) String paymentReference
     ) {}
 
     public record PaymentAllocationDto(
@@ -127,13 +135,13 @@ public final class LoanDtos {
     }
 
     public record ProcessWaterfallPaymentRequest(
-        @NotBlank @Size(max = 64) String payerId,
-        @NotNull @DecimalMin(value = "0.01") BigDecimal paymentAmount,
-        @NotBlank @Size(min = 3, max = 3) String currency,
-        @NotNull @DecimalMin(value = "0.00") BigDecimal existingFeesDue,
-        @NotNull @DecimalMin(value = "0.00") BigDecimal accruedInterestDue,
-        @NotNull @DecimalMin(value = "0.00") BigDecimal principalDue,
-        @NotNull @DecimalMin(value = "0.00") BigDecimal overdueInstallmentAmount,
+        @NotBlank @Size(max = 64) @Pattern(regexp = ID_PATTERN) String payerId,
+        @NotNull @DecimalMin(value = "0.01") @Digits(integer = 15, fraction = 2) BigDecimal paymentAmount,
+        @NotBlank @Size(min = 3, max = 3) @Pattern(regexp = CURRENCY_PATTERN) String currency,
+        @NotNull @DecimalMin(value = "0.00") @Digits(integer = 15, fraction = 2) BigDecimal existingFeesDue,
+        @NotNull @DecimalMin(value = "0.00") @Digits(integer = 15, fraction = 2) BigDecimal accruedInterestDue,
+        @NotNull @DecimalMin(value = "0.00") @Digits(integer = 15, fraction = 2) BigDecimal principalDue,
+        @NotNull @DecimalMin(value = "0.00") @Digits(integer = 15, fraction = 2) BigDecimal overdueInstallmentAmount,
         @NotNull @Min(0) Integer daysPastDue,
         @NotNull WaterfallAccountMode accountMode,
         @NotNull Boolean feeAuthorizedByAgreement,
@@ -141,8 +149,8 @@ public final class LoanDtos {
         @Min(0) Integer servicingTransferDaysElapsed,
         @NotNull LocalDate paymentReceivedDate,
         @NotNull LocalDate creditedDate,
-        @DecimalMin(value = "0.00") BigDecimal contractPenaltyApr,
-        @Size(max = 128) String paymentReference
+        @DecimalMin(value = "0.00") @Digits(integer = 5, fraction = 4) BigDecimal contractPenaltyApr,
+        @Size(max = 128) @Pattern(regexp = SAFE_TEXT_PATTERN) String paymentReference
     ) {
         public PaymentWaterfallCommand toCommand(String loanId, String fapiInteractionId, String idempotencyKey) {
             String normalizedCurrency = currency.trim().toUpperCase(Locale.ROOT);
@@ -260,6 +268,59 @@ public final class LoanDtos {
                 result.idempotencyKey(),
                 result.fapiInteractionId(),
                 result.processedAt()
+            );
+        }
+    }
+
+    public record LoanPaymentHistoryResponse(
+        String loanId,
+        int totalPayments,
+        MoneyDto totalAmountPaid,
+        List<LoanPaymentReceiptResponse> payments
+    ) {
+        public static LoanPaymentHistoryResponse from(
+            String loanId,
+            String defaultCurrency,
+            List<LoanPaymentReceiptResponse> payments
+        ) {
+            Objects.requireNonNull(loanId, "loanId must not be null");
+            List<LoanPaymentReceiptResponse> items = payments == null ? List.of() : List.copyOf(payments);
+            String currency = items.isEmpty()
+                ? Objects.requireNonNull(defaultCurrency, "defaultCurrency must not be null")
+                : items.get(0).amount().currency();
+            BigDecimal sum = items.stream()
+                .map(p -> p.amount().amount())
+                .reduce(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP), BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
+            return new LoanPaymentHistoryResponse(loanId, items.size(), new MoneyDto(sum, currency), items);
+        }
+    }
+
+    public record LoanPortfolioResponse(
+        String borrowerId,
+        int totalLoans,
+        MoneyDto totalPrincipal,
+        MoneyDto totalRemainingBalance,
+        List<LoanSummaryResponse> loans
+    ) {
+        public static LoanPortfolioResponse from(String borrowerId, List<LoanSummaryResponse> loans) {
+            Objects.requireNonNull(borrowerId, "borrowerId must not be null");
+            List<LoanSummaryResponse> items = loans == null ? List.of() : List.copyOf(loans);
+            String currency = items.isEmpty() ? "USD" : items.get(0).principalAmount().currency();
+            BigDecimal totalPrincipal = items.stream()
+                .map(l -> l.principalAmount().amount())
+                .reduce(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP), BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
+            BigDecimal totalRemaining = items.stream()
+                .map(l -> l.remainingBalance().amount())
+                .reduce(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP), BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
+            return new LoanPortfolioResponse(
+                borrowerId,
+                items.size(),
+                new MoneyDto(totalPrincipal, currency),
+                new MoneyDto(totalRemaining, currency),
+                items
             );
         }
     }
