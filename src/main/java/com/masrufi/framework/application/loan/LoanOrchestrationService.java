@@ -1,8 +1,10 @@
 package com.masrufi.framework.application.loan;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masrufi.framework.api.loan.LoanDtos.CreateLoanRequest;
+import com.masrufi.framework.api.loan.LoanDtos.LoanPaymentHistoryResponse;
 import com.masrufi.framework.api.loan.LoanDtos.LoanPaymentReceiptResponse;
 import com.masrufi.framework.api.loan.LoanDtos.LoanSummaryResponse;
 import com.masrufi.framework.api.loan.LoanDtos.MoneyDto;
@@ -299,6 +301,75 @@ public class LoanOrchestrationService {
                 validTraceparent
             );
             throw ex;
+        }
+    }
+
+    @Transactional
+    public LoanPaymentHistoryResponse getLoanPaymentHistory(
+        String loanId,
+        String principalId,
+        boolean privilegedRole,
+        String fapiInteractionId,
+        String customerIpAddress,
+        String traceparent
+    ) {
+        String validTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
+        try {
+            LoanSummary summary = loanService.getLoan(loanId, principalId, privilegedRole, fapiInteractionId);
+            List<LoanPaymentReceiptResponse> payments = outboxPublisher.findByCaseId(summary.loanId()).stream()
+                .filter(ev -> EVENT_LOAN_REPAYMENT_PROCESSED.equals(ev.ceType()))
+                .map(ev -> toHistoryReceipt(summary.loanId(), ev))
+                .toList();
+            auditService.logDataAccess(
+                "LOAN_PAYMENT_HISTORY_ACCESSED",
+                summary.loanId(),
+                principalId,
+                customerIpAddress,
+                fapiInteractionId,
+                validTraceparent
+            );
+            return LoanPaymentHistoryResponse.from(summary.loanId(), summary.principalAmount().getCurrency(), payments);
+        } catch (UnauthorizedLoanAccessException ex) {
+            auditService.logSecurityViolation(
+                "LOAN_ACCESS_DENIED",
+                "Unauthorized loan payment history access on " + loanId + ": " + ex.getMessage(),
+                principalId,
+                customerIpAddress,
+                fapiInteractionId,
+                null,
+                validTraceparent
+            );
+            throw ex;
+        }
+    }
+
+    private LoanPaymentReceiptResponse toHistoryReceipt(String loanId, MurabahaOutboxEvent ev) {
+        try {
+            JsonNode node = objectMapper.readTree(ev.payloadJson());
+            String currency = node.path("currency").asText();
+            BigDecimal amount = node.path("amount").decimalValue();
+            BigDecimal principalApplied = node.path("principalApplied").decimalValue();
+            BigDecimal voluntaryHiba = node.path("voluntaryHiba").decimalValue();
+            BigDecimal remainingBalance = node.path("remainingBalance").decimalValue();
+            Instant occurredAt = Instant.parse(node.path("occurredAt").asText(ev.ceTime().toString()));
+            return new LoanPaymentReceiptResponse(
+                node.path("paymentId").asText(),
+                loanId,
+                node.path("payerId").asText(),
+                new MoneyDto(amount, currency),
+                new PaymentAllocationDto(
+                    new MoneyDto(principalApplied, currency),
+                    new MoneyDto(voluntaryHiba, currency),
+                    new MoneyDto(remainingBalance, currency)
+                ),
+                null,
+                null,
+                null,
+                PaymentReceipt.PaymentStatus.COMPLETED,
+                occurredAt
+            );
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to deserialize persisted repayment outbox event", ex);
         }
     }
 
