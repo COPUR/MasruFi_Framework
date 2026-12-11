@@ -25,7 +25,7 @@ import java.util.function.Supplier;
  */
 public class IdempotencyStore {
 
-    private static final int MAX_IN_MEMORY_ENTRIES = 10_000;
+    private static final int DEFAULT_MAX_IN_MEMORY_ENTRIES = 10_000;
     private static final String SHARIA_REJECTION_TYPE = "SHARIA_REJECTION";
 
     private record Entry(String requestFingerprint, Object response, Instant expiresAt) {}
@@ -38,7 +38,7 @@ public class IdempotencyStore {
     private final ConcurrentHashMap<String, Object> keyLocks = new ConcurrentHashMap<>();
 
     public IdempotencyStore(Clock clock, Duration ttl) {
-        this(clock, ttl, null, null);
+        this(clock, ttl, null, null, DEFAULT_MAX_IN_MEMORY_ENTRIES);
     }
 
     public IdempotencyStore(
@@ -47,14 +47,25 @@ public class IdempotencyStore {
         IdempotencyRepositoryPort durableRepository,
         ObjectMapper objectMapper
     ) {
+        this(clock, ttl, durableRepository, objectMapper, DEFAULT_MAX_IN_MEMORY_ENTRIES);
+    }
+
+    public IdempotencyStore(
+        Clock clock,
+        Duration ttl,
+        IdempotencyRepositoryPort durableRepository,
+        ObjectMapper objectMapper,
+        int maxInMemoryEntries
+    ) {
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.ttl = Objects.requireNonNull(ttl, "ttl must not be null");
         this.durableRepository = durableRepository;
         this.objectMapper = objectMapper;
+        int capacity = Math.max(1, maxInMemoryEntries);
         this.memoryEntries = new LinkedHashMap<>(256, 0.75f, true) {
             @Override
             protected boolean removeEldestEntry(Map.Entry<String, Entry> eldest) {
-                return size() > MAX_IN_MEMORY_ENTRIES;
+                return size() > capacity;
             }
         };
     }

@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masrufi.framework.application.idempotency.FinancialIdempotencyService;
+import com.masrufi.framework.application.idempotency.IdempotencyProperties;
 import com.masrufi.framework.application.murabaha.IdempotencyRepositoryPort;
 import com.masrufi.framework.application.service.IdempotencyConflictException;
 import com.masrufi.framework.application.service.PaymentValidationException;
@@ -17,6 +19,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.PatternSyntaxException;
 import org.junit.jupiter.api.Test;
 
 class FinancialIdempotencyServiceTest {
@@ -108,12 +111,18 @@ class FinancialIdempotencyServiceTest {
         );
         assertEquals("tx-2", otherResult.transactionId());
 
+        long locksBeforeLookup = repo.lookupLockCalls.get();
         Optional<FinancialIdempotencyService.IdempotencyRecordSummary> ownerLookup =
             service.lookupRecord("payment:process", "borrower-1", "idem-op-100");
         assertTrue(ownerLookup.isPresent());
         assertEquals(200, ownerLookup.get().outcomeStatus());
         assertEquals("OperationReceipt", ownerLookup.get().payloadType());
         assertTrue(service.lookupRecord("payment:process", "intruder-99", "idem-op-100").isEmpty());
+
+        // lookupRecord must use non-locking findByScopeAndKey (safe in @Transactional(readOnly=true) on PostgreSQL),
+        // never findByScopeAndKeyForUpdate
+        assertEquals(locksBeforeLookup, repo.lookupLockCalls.get());
+        assertTrue(repo.lookupReadCalls.get() >= 2);
 
         // After 24h TTL expiry, fresh execution succeeds and expired lookup returns empty
         nowRef.set(Instant.parse("2026-12-12T08:00:01Z"));
@@ -128,6 +137,50 @@ class FinancialIdempotencyServiceTest {
         );
         assertEquals("tx-3", postExpiry.transactionId());
         assertEquals(3, executions.get());
+    }
+
+    @Test
+    void enforcesPropertiesBoundsRegexValidationAndResourceScopedDeduplication() {
+        IdempotencyProperties defaults = new IdempotencyProperties();
+        assertTrue(defaults.isRequireDurableStore());
+        assertEquals(128, defaults.getMaxKeyLength());
+        assertThrows(IllegalArgumentException.class, () -> defaults.setMaxKeyLength(129));
+        assertThrows(IllegalArgumentException.class, () -> defaults.setMaxKeyLength(15));
+        assertThrows(PatternSyntaxException.class, () -> defaults.setKeyPattern("[unclosed"));
+
+        InMemoryIdempotencyRepository repo = new InMemoryIdempotencyRepository();
+        FinancialIdempotencyService service = new FinancialIdempotencyService(
+            defaults,
+            repo,
+            new ObjectMapper().findAndRegisterModules(),
+            Clock.systemUTC()
+        );
+        AtomicInteger calls = new AtomicInteger(0);
+        String fp1 = FinancialIdempotencyService.fingerprint("wf|loan-9|250.00");
+        OperationReceipt first = service.executeResourceScopedOperation(
+            "loan:waterfall",
+            "loan-9",
+            "wf-shared-key",
+            fp1,
+            OperationReceipt.class,
+            () -> new OperationReceipt("wf-" + calls.incrementAndGet(), 25_000L, "USD")
+        );
+        assertEquals("wf-1", first.transactionId());
+
+        // Cross-actor conflict on shared resourceId + key throws 409
+        String fp2 = FinancialIdempotencyService.fingerprint("wf|loan-9|300.00");
+        assertThrows(
+            IdempotencyConflictException.class,
+            () -> service.executeResourceScopedOperation(
+                "loan:waterfall",
+                "loan-9",
+                "wf-shared-key",
+                fp2,
+                OperationReceipt.class,
+                () -> new OperationReceipt("wf-" + calls.incrementAndGet(), 30_000L, "USD")
+            )
+        );
+        assertEquals(1, calls.get());
     }
 
     @Test
@@ -185,9 +238,18 @@ class FinancialIdempotencyServiceTest {
     private static final class InMemoryIdempotencyRepository implements IdempotencyRepositoryPort {
 
         private final Map<String, DurableIdempotencyRecord> store = new HashMap<>();
+        private final AtomicInteger lookupLockCalls = new AtomicInteger(0);
+        private final AtomicInteger lookupReadCalls = new AtomicInteger(0);
 
         @Override
         public Optional<DurableIdempotencyRecord> findByScopeAndKeyForUpdate(String scope, String idempotencyKey) {
+            lookupLockCalls.incrementAndGet();
+            return Optional.ofNullable(store.get(DurableIdempotencyRecord.buildRecordId(scope, idempotencyKey)));
+        }
+
+        @Override
+        public Optional<DurableIdempotencyRecord> findByScopeAndKey(String scope, String idempotencyKey) {
+            lookupReadCalls.incrementAndGet();
             return Optional.ofNullable(store.get(DurableIdempotencyRecord.buildRecordId(scope, idempotencyKey)));
         }
 

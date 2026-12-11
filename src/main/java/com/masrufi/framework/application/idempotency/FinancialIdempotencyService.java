@@ -6,7 +6,6 @@ import com.masrufi.framework.application.murabaha.IdempotencyRepositoryPort.Dura
 import com.masrufi.framework.application.murabaha.IdempotencyStore;
 import com.masrufi.framework.application.service.PaymentValidationException;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
@@ -74,9 +73,10 @@ public class FinancialIdempotencyService {
         this.keyPattern = Pattern.compile(this.properties.getKeyPattern());
         this.store = new IdempotencyStore(
             this.clock,
-            Duration.ofHours(this.properties.getTtlHours()),
+            this.properties.getTtlDuration(),
             this.durableRepository,
-            objectMapper
+            objectMapper,
+            this.properties.getMaxInMemoryEntries()
         );
     }
 
@@ -89,8 +89,48 @@ public class FinancialIdempotencyService {
         Class<T> responseType,
         Supplier<T> action
     ) {
+        return executeWithScopeIdentifier(
+            operation,
+            requireNonBlank(authenticatedPrincipal, "authenticatedPrincipal"),
+            idempotencyKey,
+            requestFingerprint,
+            responseType,
+            action
+        );
+    }
+
+    /**
+     * Executes an idempotent operation partitioned by a canonical shared resource identifier
+     * (for servicer-restricted multi-actor endpoints that require cross-actor deduplication on the same resource).
+     */
+    @Transactional
+    public <T> T executeResourceScopedOperation(
+        String operation,
+        String resourceId,
+        String idempotencyKey,
+        String requestFingerprint,
+        Class<T> responseType,
+        Supplier<T> action
+    ) {
+        return executeWithScopeIdentifier(
+            operation,
+            requireNonBlank(resourceId, "resourceId"),
+            idempotencyKey,
+            requestFingerprint,
+            responseType,
+            action
+        );
+    }
+
+    private <T> T executeWithScopeIdentifier(
+        String operation,
+        String scopeIdentifier,
+        String idempotencyKey,
+        String requestFingerprint,
+        Class<T> responseType,
+        Supplier<T> action
+    ) {
         String normalizedOperation = requireNonBlank(operation, "operation");
-        String normalizedPrincipal = requireNonBlank(authenticatedPrincipal, "authenticatedPrincipal");
         String normalizedKey = validateIdempotencyKey(idempotencyKey);
         if (requestFingerprint == null || requestFingerprint.isBlank()) {
             throw new PaymentValidationException("requestFingerprint must not be blank.");
@@ -98,7 +138,7 @@ public class FinancialIdempotencyService {
         Objects.requireNonNull(responseType, "responseType must not be null");
         Objects.requireNonNull(action, "action must not be null");
 
-        String scope = scopeFor(normalizedOperation, normalizedPrincipal);
+        String scope = scopeFor(normalizedOperation, scopeIdentifier);
         return store.executeScoped(scope, normalizedKey, requestFingerprint, responseType, action);
     }
 
@@ -116,7 +156,7 @@ public class FinancialIdempotencyService {
         String normalizedKey = validateIdempotencyKey(idempotencyKey);
         String scope = scopeFor(normalizedOperation, normalizedPrincipal);
 
-        Optional<DurableIdempotencyRecord> found = durableRepository.findByScopeAndKeyForUpdate(scope, normalizedKey);
+        Optional<DurableIdempotencyRecord> found = durableRepository.findByScopeAndKey(scope, normalizedKey);
         if (found.isEmpty()) {
             return Optional.empty();
         }

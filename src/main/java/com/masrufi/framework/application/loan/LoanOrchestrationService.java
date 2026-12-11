@@ -498,7 +498,7 @@ public class LoanOrchestrationService {
         String normalizedKey = financialIdempotencyService.validateIdempotencyKey(command.idempotencyKey());
         String fp = waterfallFingerprint(principalId, normalizedLoanId, normalizedPayerId, command);
 
-        return financialIdempotencyService.executeFinancialOperation(
+        return financialIdempotencyService.executeResourceScopedOperation(
             "loan:waterfall",
             normalizedLoanId,
             normalizedKey,

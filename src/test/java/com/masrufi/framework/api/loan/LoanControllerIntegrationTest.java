@@ -413,14 +413,16 @@ class LoanControllerIntegrationTest {
         assertEquals(200, lookupJson.path("outcomeStatus").asInt());
         assertFalse(lookupJson.path("requestHash").asText().isBlank());
 
-        // BOLA isolation: another borrower cannot read officer-1's loan-create idempotency record
+        // BOLA isolation: another borrower cannot read officer-1's loan-create idempotency record (RFC 9457 ProblemDetails 404)
         String officerCreateLookupPath = "/api/v1/loans/idempotency/loan-create/" + createIdemKey;
         String officerCreateLookupHtu = loansHtu + "/idempotency/loan-create/" + createIdemKey;
-        mockMvc.perform(get(officerCreateLookupPath)
+        MvcResult bolaNotFound = mockMvc.perform(get(officerCreateLookupPath)
                 .header("Authorization", "DPoP " + otherBorrowerToken)
                 .header("DPoP", buildDpopProof("GET", officerCreateLookupHtu, otherBorrowerToken, OTHER_BORROWER_DPOP_KEY))
                 .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
-            .andExpect(status().isNotFound());
+            .andExpect(status().isNotFound())
+            .andReturn();
+        assertTrue(bolaNotFound.getResponse().getContentAsString().contains("resource_not_found"));
 
         // Invalid operation slug fails closed with 400 Bad Request
         String invalidOpPath = "/api/v1/loans/idempotency/unknown-op/" + createIdemKey;
