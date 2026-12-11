@@ -9,6 +9,8 @@ import com.masrufi.framework.api.loan.LoanDtos.MoneyDto;
 import com.masrufi.framework.api.loan.LoanDtos.PaymentAllocationDto;
 import com.masrufi.framework.api.loan.LoanDtos.ProcessLoanPaymentRequest;
 import com.masrufi.framework.application.audit.AuditService;
+import com.masrufi.framework.application.idempotency.FinancialIdempotencyService;
+import com.masrufi.framework.application.idempotency.IdempotencyProperties;
 import com.masrufi.framework.application.murabaha.IdempotencyRepositoryPort;
 import com.masrufi.framework.application.murabaha.IdempotencyStore;
 import com.masrufi.framework.application.murabaha.MurabahaJourneyService;
@@ -29,13 +31,13 @@ import com.masrufi.framework.domain.common.Money;
 import com.masrufi.framework.domain.qardhassan.QardHassanLoan;
 import java.math.BigDecimal;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,6 +59,11 @@ public class LoanOrchestrationService {
     public static final String EVENT_LOAN_AUDIT = "evt.msf.loan.audit.v1";
     private static final String LOAN_GATEWAY_MANDATE_REF = "loan-controller-gateway";
     private static final String EVENT_SOURCE = "urn:masrufi:msf:loans";
+    private static final Map<String, String> OPERATION_SCOPES = Map.of(
+        "loan-create", "loan:create",
+        "loan-repay", "loan:repay",
+        "payment-process", "payment:process"
+    );
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LoanOrchestrationService.class);
 
@@ -66,7 +73,7 @@ public class LoanOrchestrationService {
     private final PaymentAllocationWaterfallService waterfallService;
     private final ObjectMapper objectMapper;
     private final Clock clock;
-    private final IdempotencyStore idempotencyStore;
+    private final FinancialIdempotencyService financialIdempotencyService;
 
     @Autowired
     public LoanOrchestrationService(
@@ -75,6 +82,7 @@ public class LoanOrchestrationService {
         OutboxPublishPort outboxPublisher,
         AuditService auditService,
         ObjectProvider<PaymentAllocationWaterfallService> waterfallServiceProvider,
+        ObjectProvider<FinancialIdempotencyService> idempotencyServiceProvider,
         ObjectMapper objectMapper,
         ObjectProvider<Clock> clockProvider
     ) {
@@ -84,6 +92,7 @@ public class LoanOrchestrationService {
             outboxPublisher,
             auditService,
             waterfallServiceProvider != null ? waterfallServiceProvider.getIfAvailable() : null,
+            idempotencyServiceProvider != null ? idempotencyServiceProvider.getIfAvailable() : null,
             objectMapper,
             clockProvider.getIfAvailable(Clock::systemUTC)
         );
@@ -102,6 +111,7 @@ public class LoanOrchestrationService {
             outboxPublisher,
             AuditService.inMemoryBacked(outboxPublisher, objectMapper, clock),
             null,
+            null,
             objectMapper,
             clock
         );
@@ -115,7 +125,7 @@ public class LoanOrchestrationService {
         ObjectMapper objectMapper,
         Clock clock
     ) {
-        this(loanService, idempotencyRepository, outboxPublisher, auditService, null, objectMapper, clock);
+        this(loanService, idempotencyRepository, outboxPublisher, auditService, null, null, objectMapper, clock);
     }
 
     public LoanOrchestrationService(
@@ -127,6 +137,19 @@ public class LoanOrchestrationService {
         ObjectMapper objectMapper,
         Clock clock
     ) {
+        this(loanService, idempotencyRepository, outboxPublisher, auditService, waterfallService, null, objectMapper, clock);
+    }
+
+    private LoanOrchestrationService(
+        LoanService loanService,
+        IdempotencyRepositoryPort idempotencyRepository,
+        OutboxPublishPort outboxPublisher,
+        AuditService auditService,
+        PaymentAllocationWaterfallService waterfallService,
+        FinancialIdempotencyService financialIdempotencyService,
+        ObjectMapper objectMapper,
+        Clock clock
+    ) {
         this.loanService = Objects.requireNonNull(loanService, "loanService must not be null");
         this.outboxPublisher = Objects.requireNonNull(outboxPublisher, "outboxPublisher must not be null");
         this.auditService = Objects.requireNonNull(auditService, "auditService must not be null");
@@ -135,12 +158,18 @@ public class LoanOrchestrationService {
         this.waterfallService = waterfallService != null
             ? waterfallService
             : new PaymentAllocationWaterfallService(new PaymentWaterfallProperties(), this.clock);
-        this.idempotencyStore = new IdempotencyStore(
-            this.clock,
-            Duration.ofHours(24),
-            Objects.requireNonNull(idempotencyRepository, "idempotencyRepository must not be null"),
-            this.objectMapper
-        );
+        if (financialIdempotencyService != null) {
+            this.financialIdempotencyService = financialIdempotencyService;
+        } else {
+            IdempotencyProperties defaultProps = new IdempotencyProperties();
+            defaultProps.setRequireDurableStore(true);
+            this.financialIdempotencyService = new FinancialIdempotencyService(
+                defaultProps,
+                Objects.requireNonNull(idempotencyRepository, "idempotencyRepository must not be null"),
+                this.objectMapper,
+                this.clock
+            );
+        }
     }
 
     @Transactional
@@ -153,20 +182,20 @@ public class LoanOrchestrationService {
         String principalId,
         CreateLoanRequest request
     ) {
-        String normalizedKey = requireValidIdempotencyKey(idempotencyKey);
+        String normalizedKey = financialIdempotencyService.validateIdempotencyKey(idempotencyKey);
         String validTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
         String currency = request.currency().trim().toUpperCase(Locale.ROOT);
-        String fp = IdempotencyStore.fingerprint(
+        String fp = FinancialIdempotencyService.fingerprint(
             "loan:create:" + principalId + "|" + request.lenderId().trim() + "|" + request.borrowerId().trim()
                 + "|" + request.asset().type().trim() + "|" + request.asset().ticker().trim()
                 + "|" + request.asset().quantity().stripTrailingZeros().toPlainString()
                 + "|" + request.principalAmount().stripTrailingZeros().toPlainString() + "|" + currency
                 + "|" + request.repaymentDate() + "|" + request.purpose().trim()
         );
-        String scope = scopedKey("loan:create:", principalId);
 
-        return idempotencyStore.executeScoped(
-            scope,
+        return financialIdempotencyService.executeFinancialOperation(
+            "loan:create",
+            principalId,
             normalizedKey,
             fp,
             LoanSummaryResponse.class,
@@ -341,18 +370,18 @@ public class LoanOrchestrationService {
             );
         }
 
-        String normalizedKey = requireValidIdempotencyKey(idempotencyKey);
+        String normalizedKey = financialIdempotencyService.validateIdempotencyKey(idempotencyKey);
         String currency = request.currency().trim().toUpperCase(Locale.ROOT);
         String normalizedReference = request.paymentReference() == null ? "" : request.paymentReference().trim();
-        String fp = IdempotencyStore.fingerprint(
+        String fp = FinancialIdempotencyService.fingerprint(
             "loan:repay:" + principalId + "|" + normalizedLoanId + "|" + normalizedPayerId
                 + "|" + request.amount().stripTrailingZeros().toPlainString() + "|" + currency
                 + "|" + normalizedReference
         );
-        String scope = scopedKey("loan:repay:", normalizedLoanId + ":" + principalId);
 
-        return idempotencyStore.executeScoped(
-            scope,
+        return financialIdempotencyService.executeFinancialOperation(
+            "loan:repay",
+            principalId,
             normalizedKey,
             fp,
             LoanPaymentReceiptResponse.class,
@@ -466,12 +495,12 @@ public class LoanOrchestrationService {
             command.principalDue()
         );
 
-        String normalizedKey = requireValidIdempotencyKey(command.idempotencyKey());
+        String normalizedKey = financialIdempotencyService.validateIdempotencyKey(command.idempotencyKey());
         String fp = waterfallFingerprint(principalId, normalizedLoanId, normalizedPayerId, command);
-        String scope = scopedKey("loan:waterfall:", normalizedLoanId);
 
-        return idempotencyStore.executeScoped(
-            scope,
+        return financialIdempotencyService.executeFinancialOperation(
+            "loan:waterfall",
+            normalizedLoanId,
             normalizedKey,
             fp,
             WaterfallAllocationResult.class,
@@ -627,17 +656,18 @@ public class LoanOrchestrationService {
         ));
     }
 
-    private static String requireValidIdempotencyKey(String idempotencyKey) {
-        String normalized = requireNonBlank(idempotencyKey, "X-Idempotency-Key");
-        if (normalized.length() > 128) {
-            throw new PaymentValidationException("X-Idempotency-Key exceeds maximum length of 128.");
+    @Transactional(readOnly = true)
+    public Optional<FinancialIdempotencyService.IdempotencyRecordSummary> lookupIdempotencyRecord(
+        String operationSlug,
+        String principalId,
+        String idempotencyKey
+    ) {
+        String normalizedSlug = requireNonBlank(operationSlug, "operation").toLowerCase(Locale.ROOT);
+        String internalOperation = OPERATION_SCOPES.get(normalizedSlug);
+        if (internalOperation == null) {
+            throw new PaymentValidationException("Unsupported idempotency operation: " + normalizedSlug);
         }
-        for (int i = 0; i < normalized.length(); i++) {
-            if (Character.isISOControl(normalized.charAt(i))) {
-                throw new PaymentValidationException("X-Idempotency-Key contains invalid control characters.");
-            }
-        }
-        return normalized;
+        return financialIdempotencyService.lookupRecord(internalOperation, principalId, idempotencyKey);
     }
 
     private static String requireNonBlank(String value, String fieldName) {
@@ -645,9 +675,5 @@ public class LoanOrchestrationService {
             throw new PaymentValidationException(fieldName + " must not be blank.");
         }
         return value.trim();
-    }
-
-    private static String scopedKey(String prefix, String rawKey) {
-        return prefix + IdempotencyStore.fingerprint(rawKey).substring(0, 32);
     }
 }

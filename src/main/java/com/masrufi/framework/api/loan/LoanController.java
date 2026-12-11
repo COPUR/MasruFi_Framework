@@ -1,6 +1,7 @@
 package com.masrufi.framework.api.loan;
 
 import com.masrufi.framework.api.loan.LoanDtos.CreateLoanRequest;
+import com.masrufi.framework.api.loan.LoanDtos.IdempotencyStatusResponse;
 import com.masrufi.framework.api.loan.LoanDtos.LoanPaymentReceiptResponse;
 import com.masrufi.framework.api.loan.LoanDtos.LoanSummaryResponse;
 import com.masrufi.framework.api.loan.LoanDtos.ProcessLoanPaymentRequest;
@@ -203,6 +204,31 @@ public class LoanController {
         HttpHeaders headers = correlationHeaders(fapiInteractionId, resolvedTraceparent);
         headers.set("X-Idempotency-Key", idempotencyKey);
         return ResponseEntity.ok().headers(headers).body(response);
+    }
+
+    @GetMapping(
+        path = "/idempotency/{operation}/{idempotencyKey}",
+        produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    @PreAuthorize("hasAnyRole('LOAN_OFFICER', 'UNDERWRITER', 'BORROWER', 'ADMIN')")
+    public ResponseEntity<IdempotencyStatusResponse> getIdempotencyStatus(
+        Authentication authentication,
+        @PathVariable("operation") @NotBlank String operation,
+        @PathVariable("idempotencyKey") @NotBlank String idempotencyKey,
+        @RequestHeader("X-FAPI-Interaction-ID") @NotBlank @Pattern(regexp = UUID_REGEX, message = UUID_MSG) String fapiInteractionId,
+        @RequestHeader(value = "traceparent", required = false) String traceparent
+    ) {
+        String resolvedTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
+        HttpHeaders headers = correlationHeaders(fapiInteractionId, resolvedTraceparent);
+        return loanOrchestrationService.lookupIdempotencyRecord(
+                operation,
+                authentication.getName(),
+                idempotencyKey
+            )
+            .map(summary -> ResponseEntity.ok()
+                .headers(headers)
+                .body(IdempotencyStatusResponse.from(operation, summary)))
+            .orElseGet(() -> ResponseEntity.notFound().headers(headers).build());
     }
 
     private static boolean hasPrivilegedRole(Authentication authentication) {

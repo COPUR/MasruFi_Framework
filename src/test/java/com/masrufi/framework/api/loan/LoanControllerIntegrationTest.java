@@ -386,6 +386,50 @@ class LoanControllerIntegrationTest {
         JsonNode secondPayJson = jsonMapper.readTree(secondPayResult.getResponse().getContentAsString());
         assertEquals(payIdemKey, secondPayJson.path("idempotencyKey").asText());
         assertNotEquals(paymentId, secondPayJson.path("paymentId").asText());
+
+        // 14. Idempotency lookup endpoint enforces AuthN, RBAC, BOLA principal isolation, and durable record state
+        String idemLookupPath = "/api/v1/loans/idempotency/loan-repay/" + payIdemKey;
+        String idemLookupHtu = loansHtu + "/idempotency/loan-repay/" + payIdemKey;
+
+        mockMvc.perform(get(idemLookupPath)
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
+            .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get(idemLookupPath)
+                .header("Authorization", "DPoP " + auditorToken)
+                .header("DPoP", buildDpopProof("GET", idemLookupHtu, auditorToken, AUDITOR_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
+            .andExpect(status().isForbidden());
+
+        MvcResult ownerLookup = mockMvc.perform(get(idemLookupPath)
+                .header("Authorization", "DPoP " + borrowerToken)
+                .header("DPoP", buildDpopProof("GET", idemLookupHtu, borrowerToken, BORROWER_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
+            .andExpect(status().isOk())
+            .andReturn();
+        JsonNode lookupJson = jsonMapper.readTree(ownerLookup.getResponse().getContentAsString());
+        assertEquals("loan-repay", lookupJson.path("operation").asText());
+        assertEquals(payIdemKey, lookupJson.path("idempotencyKey").asText());
+        assertEquals(200, lookupJson.path("outcomeStatus").asInt());
+        assertFalse(lookupJson.path("requestHash").asText().isBlank());
+
+        // BOLA isolation: another borrower cannot read officer-1's loan-create idempotency record
+        String officerCreateLookupPath = "/api/v1/loans/idempotency/loan-create/" + createIdemKey;
+        String officerCreateLookupHtu = loansHtu + "/idempotency/loan-create/" + createIdemKey;
+        mockMvc.perform(get(officerCreateLookupPath)
+                .header("Authorization", "DPoP " + otherBorrowerToken)
+                .header("DPoP", buildDpopProof("GET", officerCreateLookupHtu, otherBorrowerToken, OTHER_BORROWER_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
+            .andExpect(status().isNotFound());
+
+        // Invalid operation slug fails closed with 400 Bad Request
+        String invalidOpPath = "/api/v1/loans/idempotency/unknown-op/" + createIdemKey;
+        String invalidOpHtu = loansHtu + "/idempotency/unknown-op/" + createIdemKey;
+        mockMvc.perform(get(invalidOpPath)
+                .header("Authorization", "DPoP " + officerToken)
+                .header("DPoP", buildDpopProof("GET", invalidOpHtu, officerToken, OFFICER_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
+            .andExpect(status().isBadRequest());
     }
 
     private static KeyPair generateRsaKeyPair() {
