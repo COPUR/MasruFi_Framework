@@ -387,7 +387,39 @@ class LoanControllerIntegrationTest {
         assertEquals(payIdemKey, secondPayJson.path("idempotencyKey").asText());
         assertNotEquals(paymentId, secondPayJson.path("paymentId").asText());
 
-        // 14. Idempotency lookup endpoint enforces AuthN, RBAC, BOLA principal isolation, and durable record state
+        // 14. GET /api/v1/loans/{loanId}/payments enforces AuthN (401), RBAC (403), BOLA (403), and returns typed LoanPaymentHistoryResponse (200)
+        String historyPath = "/api/v1/loans/" + loanId + "/payments";
+        String historyHtu = loansHtu + "/" + loanId + "/payments";
+
+        mockMvc.perform(get(historyPath)
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
+            .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get(historyPath)
+                .header("Authorization", "DPoP " + auditorToken)
+                .header("DPoP", buildDpopProof("GET", historyHtu, auditorToken, AUDITOR_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
+            .andExpect(status().isForbidden());
+
+        mockMvc.perform(get(historyPath)
+                .header("Authorization", "DPoP " + otherBorrowerToken)
+                .header("DPoP", buildDpopProof("GET", historyHtu, otherBorrowerToken, OTHER_BORROWER_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
+            .andExpect(status().isForbidden());
+
+        MvcResult ownerHistory = mockMvc.perform(get(historyPath)
+                .header("Authorization", "DPoP " + borrowerToken)
+                .header("DPoP", buildDpopProof("GET", historyHtu, borrowerToken, BORROWER_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
+            .andExpect(status().isOk())
+            .andReturn();
+        JsonNode historyJson = jsonMapper.readTree(ownerHistory.getResponse().getContentAsString());
+        assertEquals(loanId, historyJson.path("loanId").asText());
+        assertEquals(1, historyJson.path("totalPayments").asInt());
+        assertEquals(0, historyJson.path("totalAmountPaid").path("amount").decimalValue().compareTo(new java.math.BigDecimal("500.00")));
+        assertEquals(paymentId, historyJson.path("payments").get(0).path("paymentId").asText());
+
+        // 15. Idempotency lookup endpoint enforces AuthN, RBAC, BOLA principal isolation, and durable record state
         String idemLookupPath = "/api/v1/loans/idempotency/loan-repay/" + payIdemKey;
         String idemLookupHtu = loansHtu + "/idempotency/loan-repay/" + payIdemKey;
 
