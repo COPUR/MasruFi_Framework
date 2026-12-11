@@ -249,6 +249,37 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/loans/idempotency/{operation}/{idempotencyKey}:
+    get:
+      operationId: getLoanIdempotencyStatus
+      tags:
+        - Loans
+      summary: Look up caller-scoped idempotency record metadata for a financial operation
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyOperationPath"
+        - $ref: "#/components/parameters/IdempotencyKeyPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Active non-expired idempotency record owned by the authenticated principal.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdempotencyStatusResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 components:
   securitySchemes:
     bearerAuth:
@@ -268,6 +299,24 @@ components:
         type: string
         minLength: 1
         maxLength: 64
+    IdempotencyOperationPath:
+      name: operation
+      in: path
+      required: true
+      schema:
+        type: string
+        enum:
+          - loan-create
+          - loan-repay
+          - payment-process
+    IdempotencyKeyPath:
+      name: idempotencyKey
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
     BorrowerIdQuery:
       name: borrowerId
       in: query
@@ -750,6 +799,34 @@ components:
         fapiInteractionId:
           type: string
         processedAt:
+          type: string
+          format: date-time
+    IdempotencyStatusResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - operation
+        - idempotencyKey
+        - requestHash
+        - outcomeStatus
+        - payloadType
+        - createdAt
+        - expiresAt
+      properties:
+        operation:
+          type: string
+        idempotencyKey:
+          type: string
+        requestHash:
+          type: string
+        outcomeStatus:
+          type: integer
+        payloadType:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
           type: string
           format: date-time
     LoanPaymentHistoryResponse:

@@ -418,6 +418,52 @@ class LoanControllerIntegrationTest {
         assertEquals(1, historyJson.path("totalPayments").asInt());
         assertEquals(0, historyJson.path("totalAmountPaid").path("amount").decimalValue().compareTo(new java.math.BigDecimal("500.00")));
         assertEquals(paymentId, historyJson.path("payments").get(0).path("paymentId").asText());
+
+        // 15. Idempotency lookup endpoint enforces AuthN, RBAC, BOLA principal isolation, and durable record state
+        String idemLookupPath = "/api/v1/loans/idempotency/loan-repay/" + payIdemKey;
+        String idemLookupHtu = loansHtu + "/idempotency/loan-repay/" + payIdemKey;
+
+        mockMvc.perform(get(idemLookupPath)
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
+            .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get(idemLookupPath)
+                .header("Authorization", "DPoP " + auditorToken)
+                .header("DPoP", buildDpopProof("GET", idemLookupHtu, auditorToken, AUDITOR_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
+            .andExpect(status().isForbidden());
+
+        MvcResult ownerLookup = mockMvc.perform(get(idemLookupPath)
+                .header("Authorization", "DPoP " + borrowerToken)
+                .header("DPoP", buildDpopProof("GET", idemLookupHtu, borrowerToken, BORROWER_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
+            .andExpect(status().isOk())
+            .andReturn();
+        JsonNode lookupJson = jsonMapper.readTree(ownerLookup.getResponse().getContentAsString());
+        assertEquals("loan-repay", lookupJson.path("operation").asText());
+        assertEquals(payIdemKey, lookupJson.path("idempotencyKey").asText());
+        assertEquals(200, lookupJson.path("outcomeStatus").asInt());
+        assertFalse(lookupJson.path("requestHash").asText().isBlank());
+
+        // BOLA isolation: another borrower cannot read officer-1's loan-create idempotency record (RFC 9457 ProblemDetails 404)
+        String officerCreateLookupPath = "/api/v1/loans/idempotency/loan-create/" + createIdemKey;
+        String officerCreateLookupHtu = loansHtu + "/idempotency/loan-create/" + createIdemKey;
+        MvcResult bolaNotFound = mockMvc.perform(get(officerCreateLookupPath)
+                .header("Authorization", "DPoP " + otherBorrowerToken)
+                .header("DPoP", buildDpopProof("GET", officerCreateLookupHtu, otherBorrowerToken, OTHER_BORROWER_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
+            .andExpect(status().isNotFound())
+            .andReturn();
+        assertTrue(bolaNotFound.getResponse().getContentAsString().contains("resource_not_found"));
+
+        // Invalid operation slug fails closed with 400 Bad Request
+        String invalidOpPath = "/api/v1/loans/idempotency/unknown-op/" + createIdemKey;
+        String invalidOpHtu = loansHtu + "/idempotency/unknown-op/" + createIdemKey;
+        mockMvc.perform(get(invalidOpPath)
+                .header("Authorization", "DPoP " + officerToken)
+                .header("DPoP", buildDpopProof("GET", invalidOpHtu, officerToken, OFFICER_DPOP_KEY))
+                .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
+            .andExpect(status().isBadRequest());
     }
 
     private static KeyPair generateRsaKeyPair() {

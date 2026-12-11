@@ -2,6 +2,7 @@ package com.masrufi.framework.application.murabaha;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masrufi.framework.application.idempotency.IdempotencyProperties;
 import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
 import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseNotFoundException;
@@ -14,7 +15,6 @@ import com.masrufi.framework.domain.murabaha.journey.ShariaComplianceException;
 import com.masrufi.framework.domain.murabaha.journey.ShariaScreeningResult;
 import java.security.SecureRandom;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
@@ -65,7 +65,8 @@ public class MurabahaJourneyService {
         IdempotencyRepositoryPort idempotencyRepository,
         ObjectMapper objectMapper,
         ObjectProvider<Clock> clockProvider,
-        ObjectProvider<MurabahaRepaymentLedgerPort> repaymentLedgerProvider
+        ObjectProvider<MurabahaRepaymentLedgerPort> repaymentLedgerProvider,
+        ObjectProvider<IdempotencyProperties> idempotencyPropertiesProvider
     ) {
         this(
             ruleCatalog,
@@ -75,7 +76,10 @@ public class MurabahaJourneyService {
             idempotencyRepository,
             objectMapper,
             clockProvider.getIfAvailable(Clock::systemUTC),
-            repaymentLedgerProvider.getIfAvailable()
+            repaymentLedgerProvider.getIfAvailable(),
+            idempotencyPropertiesProvider != null
+                ? idempotencyPropertiesProvider.getIfAvailable(IdempotencyProperties::new)
+                : new IdempotencyProperties()
         );
     }
 
@@ -95,7 +99,8 @@ public class MurabahaJourneyService {
             idempotencyRepository,
             objectMapper,
             Clock.systemUTC(),
-            null
+            null,
+            new IdempotencyProperties()
         );
     }
 
@@ -116,7 +121,8 @@ public class MurabahaJourneyService {
             idempotencyRepository,
             objectMapper,
             clock,
-            null
+            null,
+            new IdempotencyProperties()
         );
     }
 
@@ -130,6 +136,30 @@ public class MurabahaJourneyService {
         Clock clock,
         MurabahaRepaymentLedgerPort repaymentLedger
     ) {
+        this(
+            ruleCatalog,
+            mandateRepository,
+            caseRepository,
+            outboxPublisher,
+            idempotencyRepository,
+            objectMapper,
+            clock,
+            repaymentLedger,
+            new IdempotencyProperties()
+        );
+    }
+
+    private MurabahaJourneyService(
+        ShariaBoardRuleCatalog ruleCatalog,
+        AgentMandateRepositoryPort mandateRepository,
+        MurabahaCaseRepositoryPort caseRepository,
+        OutboxPublishPort outboxPublisher,
+        IdempotencyRepositoryPort idempotencyRepository,
+        ObjectMapper objectMapper,
+        Clock clock,
+        MurabahaRepaymentLedgerPort repaymentLedger,
+        IdempotencyProperties idempotencyProperties
+    ) {
         this.ruleCatalog = Objects.requireNonNull(ruleCatalog, "ruleCatalog must not be null");
         this.mandateRepository = Objects.requireNonNull(mandateRepository, "mandateRepository must not be null");
         this.caseRepository = Objects.requireNonNull(caseRepository, "caseRepository must not be null");
@@ -137,11 +167,16 @@ public class MurabahaJourneyService {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.repaymentLedger = repaymentLedger;
+        IdempotencyProperties props = Objects.requireNonNull(
+            idempotencyProperties,
+            "idempotencyProperties must not be null"
+        );
         this.idempotencyStore = new IdempotencyStore(
             this.clock,
-            Duration.ofHours(24),
+            props.getTtlDuration(),
             Objects.requireNonNull(idempotencyRepository, "idempotencyRepository must not be null"),
-            this.objectMapper
+            this.objectMapper,
+            props.getMaxInMemoryEntries()
         );
     }
 

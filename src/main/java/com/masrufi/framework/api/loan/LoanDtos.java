@@ -272,6 +272,31 @@ public final class LoanDtos {
         }
     }
 
+    public record IdempotencyStatusResponse(
+        String operation,
+        String idempotencyKey,
+        String requestHash,
+        int outcomeStatus,
+        String payloadType,
+        Instant createdAt,
+        Instant expiresAt
+    ) {
+        public static IdempotencyStatusResponse from(
+            String operationSlug,
+            com.masrufi.framework.application.idempotency.FinancialIdempotencyService.IdempotencyRecordSummary summary
+        ) {
+            return new IdempotencyStatusResponse(
+                operationSlug,
+                summary.idempotencyKey(),
+                summary.requestHash(),
+                summary.outcomeStatus(),
+                summary.payloadType(),
+                summary.createdAt(),
+                summary.expiresAt()
+            );
+        }
+    }
+
     public record LoanPaymentHistoryResponse(
         String loanId,
         int totalPayments,

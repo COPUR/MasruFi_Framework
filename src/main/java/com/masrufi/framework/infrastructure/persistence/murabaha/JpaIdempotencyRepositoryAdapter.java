@@ -19,6 +19,11 @@ public class JpaIdempotencyRepositoryAdapter implements IdempotencyRepositoryPor
     }
 
     @Override
+    public Optional<DurableIdempotencyRecord> findByScopeAndKey(String scope, String idempotencyKey) {
+        return repository.findByScopeAndIdempotencyKey(scope, idempotencyKey).map(this::toRecord);
+    }
+
+    @Override
     public DurableIdempotencyRecord saveAndFlush(DurableIdempotencyRecord r) {
         IdempotencyRecordJpaEntity saved = repository.saveAndFlush(new IdempotencyRecordJpaEntity(
             r.recordId(),
