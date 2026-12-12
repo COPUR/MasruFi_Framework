@@ -1,650 +1,1120 @@
-openapi: 3.0.3
+openapi: "3.1.0"
+jsonSchemaDialect: "https://json-schema.org/draft/2020-12/schema"
 info:
-  title: Loan Management System API
+  title: MasruFi MSF-J1 Murabaha Financing Journey API
+  version: "1.0.0"
+  summary: Bounded-context Murabaha financing journey (MSF-15 / LN-19) with FAPI2 auth, family mandate enforcement, versioned Sharia screening, HITL human signature, and integer minor-unit schedules.
   description: |
-    Enterprise Loan Management System API built with Domain-Driven Design (DDD) and Hexagonal Architecture.
-    
-    ## Features
-    - **Loan Creation** with business rule validation
-    - **Payment Processing** with early/late payment calculations  
-    - **Credit Management** with automatic limit updates
-    - **Role-Based Access Control** (ADMIN and CUSTOMER roles)
-    
-    ## Business Rules
-    - Supported installment options: 6, 9, 12, or 24 months
-    - Interest rates between 10% (0.1) and 50% (0.5)
-    - Early payment discount: amount × 0.001 × days before due date
-    - Late payment penalty: amount × 0.001 × days after due date
-    - No partial payments allowed - only full installments
-    - Maximum 3 months advance payment allowed
-  version: 1.0.0
-  contact:
-    name: Development Team
-    email: dev@bank.com
+    Canonical OpenAPI 3.1.0 contract for the MSF-J1 Murabaha financing journey inside COPUR/MasruFi_Framework.
+    - Bounded strictly inside the MSF (MasruFi) product family (no cross-family runtime/event dependencies).
+    - Requires FAPI2 headers (`Authorization`, `DPoP`, `X-FAPI-Interaction-ID` UUID) and `Idempotency-Key` (24h replay / 409 conflict) on mutating POST commands.
+    - Enforces family-local `AgentMandate` (scope, per-tx/daily caps, asset allow-list, expiry, revocation).
+    - Evaluates financing against an externalized versioned Sharia board rule catalog (`shariaRuleVersion`), failing closed if missing or unapproved.
+    - Enforces HITL human signature (`ROLE_HUMAN_SIGNER`) before deferred repayment schedule activation.
+    - All monetary values use integer minor units (`int64`) + ISO 4217 currency; all errors use RFC 9457 `application/problem+json`.
   license:
-    name: MIT
-    url: https://opensource.org/licenses/MIT
-
+    name: Apache-2.0
+    identifier: Apache-2.0
 servers:
-  - url: http://localhost:8000
-    description: Local development server
-  - url: https://api.loanmanagement.example.com
-    description: Production server
-
+  - url: https://api.masrufi.example
+    description: MasruFi MSF gateway
+tags:
+  - name: Mandates
+    description: Family-local autonomous agent mandate registration and revocation.
+  - name: MurabahaJourney
+    description: MSF-J1 Murabaha financing request, Sharia screening, contract, HITL sign, and schedule.
+  - name: Outbox
+    description: CloudEvents outbox inspection for evt.msf.murabaha.* events.
+  - name: Operations
+    description: Service liveness and readiness operational probes.
 security:
   - bearerAuth: []
-
+    dpopProof: []
 paths:
-  # Authentication Endpoints
-  /api/v1/auth/login:
+  /api/v1/msf/mandates:
     post:
+      operationId: createAgentMandate
       tags:
-        - Authentication
-      summary: User login
-      description: Authenticate user and return JWT token
-      security: []
+        - Mandates
+      summary: Register a family-local agent mandate
+      parameters:
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/LoginRequest'
+              $ref: "#/components/schemas/CreateMandateRequest"
       responses:
-        '200':
-          description: Login successful
+        "201":
+          description: Agent mandate created.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/LoginResponse'
-        '401':
-          description: Invalid credentials
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-
-  # Customer Management Endpoints
-  /api/v1/customers:
+                $ref: "#/components/schemas/MandateResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/msf/mandates/{mandateId}:
     get:
+      operationId: getAgentMandate
       tags:
-        - Customer Management
-      summary: Get all customers
-      description: Retrieve a list of all customers (Admin only)
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          description: Customers retrieved successfully
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/CustomerResponse'
-        '403':
-          description: Access denied
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-
-  /api/v1/customers/{customerId}:
-    get:
-      tags:
-        - Customer Management
-      summary: Get customer by ID
-      description: Retrieve customer information by ID
+        - Mandates
+      summary: Retrieve an agent mandate by mandateId
       parameters:
-        - name: customerId
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-          example: 1
+        - $ref: "#/components/parameters/MandateIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/Traceparent"
       responses:
-        '200':
-          description: Customer retrieved successfully
+        "200":
+          description: Mandate details.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CustomerResponse'
-        '404':
-          description: Customer not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-
-  /api/v1/customers/{customerId}/credit-info:
-    get:
-      tags:
-        - Customer Management
-      summary: Get customer credit information
-      description: Retrieve credit limit and usage information
-      parameters:
-        - name: customerId
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      responses:
-        '200':
-          description: Credit information retrieved successfully
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CreditInfoResponse'
-
-  # Loan Management Endpoints
-  /api/v1/loans:
+                $ref: "#/components/schemas/MandateResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/msf/mandates/{mandateId}/revoke:
     post:
+      operationId: revokeAgentMandate
       tags:
-        - Loan Management
-      summary: Create a new loan
-      description: Create a new loan for a customer
+        - Mandates
+      summary: Revoke a family-local agent mandate immediately
+      parameters:
+        - $ref: "#/components/parameters/MandateIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CreateLoanRequest'
+              $ref: "#/components/schemas/RevokeMandateRequest"
       responses:
-        '201':
-          description: Loan created successfully
+        "200":
+          description: Mandate revoked.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/LoanResponse'
-        '400':
-          description: Invalid request or insufficient credit
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-
-  /api/v1/loans/customers/{customerId}:
-    get:
+                $ref: "#/components/schemas/MandateResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/msf/murabaha/requests:
+    post:
+      operationId: createMurabahaRequest
       tags:
-        - Loan Management
-      summary: List loans for a customer
-      description: Retrieve all loans for a specific customer with optional filters
+        - MurabahaJourney
+      summary: Step 1 - Submit a Sharia-compliant Murabaha financing request
       parameters:
-        - name: customerId
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-        - name: numberOfInstallments
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMurabahaFinancingRequest"
+      responses:
+        "201":
+          description: Murabaha financing request recorded.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MurabahaCaseResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+  /api/v1/msf/murabaha/requests/{caseId}/screen:
+    post:
+      operationId: screenMurabahaRequest
+      tags:
+        - MurabahaJourney
+      summary: Step 2 - Screen Murabaha request against versioned Sharia board rule catalog
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScreenMurabahaRequest"
+      responses:
+        "200":
+          description: Screening approved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MurabahaCaseResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+  /api/v1/msf/murabaha/requests/{caseId}/contract:
+    post:
+      operationId: prepareMurabahaContract
+      tags:
+        - MurabahaJourney
+      summary: Step 3 - Confirm asset purchase and prepare cost-plus Murabaha contract (awaits HITL signature)
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PrepareMurabahaContractRequest"
+      responses:
+        "200":
+          description: Contract prepared and pending HITL human signature.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MurabahaCaseResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/msf/murabaha/requests/{caseId}/sign:
+    post:
+      operationId: signMurabahaContract
+      tags:
+        - MurabahaJourney
+      summary: Step 4 - HITL human signature gate (requires ROLE_HUMAN_SIGNER)
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HumanSignatureRequest"
+      responses:
+        "200":
+          description: Contract signed by human authority.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MurabahaCaseResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/msf/murabaha/requests/{caseId}/schedule:
+    post:
+      operationId: generateMurabahaSchedule
+      tags:
+        - MurabahaJourney
+      summary: Step 5 - Generate deterministic integer minor-unit deferred repayment schedule
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateScheduleRequest"
+      responses:
+        "200":
+          description: Deferred repayment schedule generated and active.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MurabahaCaseResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/msf/murabaha/requests/{caseId}/instalments/{installmentNumber}/pay:
+    post:
+      operationId: payMurabahaInstallment
+      tags:
+        - MurabahaJourney
+      summary: Step 6 - Pay scheduled Murabaha instalment without riba (late charge segregated to charity only)
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/InstallmentNumberPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayInstallmentRequest"
+      responses:
+        "201":
+          description: Instalment paid idempotently without interest accrual.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstallmentPaymentResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/msf/murabaha/requests/{caseId}/settle:
+    post:
+      operationId: settleMurabahaEarly
+      tags:
+        - MurabahaJourney
+      summary: Step 7 - Early settlement of signed Murabaha financing case with zero penalty
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EarlySettlementRequest"
+      responses:
+        "200":
+          description: Murabaha case settled early with zero penalty.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EarlySettlementResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+  /api/v1/msf/murabaha/requests/{caseId}:
+    get:
+      operationId: getMurabahaCase
+      tags:
+        - MurabahaJourney
+      summary: Retrieve Murabaha financing case and schedule
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Murabaha case snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MurabahaCaseResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/msf/murabaha/outbox:
+    get:
+      operationId: listMurabahaOutboxEvents
+      tags:
+        - Outbox
+      summary: Snapshot emitted CloudEvents outbox records for a Murabaha case
+      parameters:
+        - name: caseId
           in: query
           required: false
           schema:
-            type: integer
-            enum: [6, 9, 12, 24]
-          description: Filter by number of installments
-        - name: isPaid
-          in: query
-          required: false
-          schema:
-            type: boolean
-          description: Filter by payment status
+            $ref: "#/components/schemas/Identifier"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/Traceparent"
       responses:
-        '200':
-          description: Loans retrieved successfully
+        "200":
+          description: Outbox event snapshot.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/LoanResponse'
-
-  /api/v1/loans/{loanId}:
-    get:
-      tags:
-        - Loan Management
-      summary: Get loan by ID
-      description: Retrieve loan information by ID
-      parameters:
-        - name: loanId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: Loan retrieved successfully
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/LoanResponse'
-        '404':
-          description: Loan not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-
-  /api/v1/loans/{loanId}/installments:
-    get:
-      tags:
-        - Loan Management
-      summary: List installments for a loan
-      description: Retrieve all installments for a specific loan
-      parameters:
-        - name: loanId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: Installments retrieved successfully
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/InstallmentResponse'
-
-  # Payment Processing Endpoints
-  /api/v1/loans/{loanId}/payments:
-    post:
-      tags:
-        - Payment Processing
-      summary: Process payment
-      description: Process a payment for a loan
-      parameters:
-        - name: loanId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PaymentRequest'
-      responses:
-        '201':
-          description: Payment processed successfully
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PaymentResponse'
-        '400':
-          description: Invalid payment amount or loan already paid
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-
-    get:
-      tags:
-        - Payment Processing
-      summary: List payments for loan
-      description: Retrieve all payments made for a specific loan
-      parameters:
-        - name: loanId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: Payments retrieved successfully
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/PaymentResponse'
-
-  # Health Check
+                $ref: "#/components/schemas/OutboxSnapshotResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /actuator/health:
     get:
+      operationId: getActuatorHealth
       tags:
-        - System
-      summary: Health check
-      description: Get application health status
+        - Operations
+      summary: Service liveness and readiness probe
       security: []
       responses:
-        '200':
-          description: Application is healthy
+        "200":
+          description: Service is healthy
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/HealthResponse'
-
+                $ref: "#/components/schemas/HealthResponse"
+        "503":
+          description: Service is unhealthy or shutting down
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
-
+      description: FAPI 2.0 JWT access token passed as Authorization Bearer or Authorization DPoP alongside a bound DPoP proof.
+    dpopProof:
+      type: apiKey
+      in: header
+      name: DPoP
+  parameters:
+    MandateIdPath:
+      name: mandateId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/Identifier"
+    CaseIdPath:
+      name: caseId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/Identifier"
+    InstallmentNumberPath:
+      name: installmentNumber
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    FapiInteractionId:
+      name: X-FAPI-Interaction-ID
+      in: header
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: "^[a-zA-Z0-9._:-]{1,128}$"
+    Traceparent:
+      name: traceparent
+      in: header
+      required: false
+      schema:
+        type: string
+        pattern: "^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$"
+  headers:
+    FapiInteractionId:
+      schema:
+        type: string
+        format: uuid
+    Traceparent:
+      schema:
+        type: string
+        pattern: "^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$"
+  responses:
+    BadRequest:
+      description: Validation or header failure.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Unauthorized:
+      description: Missing or invalid Bearer / DPoP authentication.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Forbidden:
+      description: Insufficient authority, mandate violation, or HITL human role required.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    NotFound:
+      description: Resource not found.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Conflict:
+      description: Idempotency-Key conflict or invalid workflow state transition.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    UnprocessableEntity:
+      description: Fail-closed Sharia rule screening rejection.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
   schemas:
-    # Authentication Schemas
-    LoginRequest:
+    Identifier:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: "^[a-zA-Z0-9._:-]{1,64}$"
+    CurrencyCode:
+      type: string
+      minLength: 3
+      maxLength: 3
+      pattern: "^[A-Z]{3}$"
+    CaseStatus:
+      type: string
+      enum:
+        - REQUESTED
+        - SHARIA_APPROVED
+        - SHARIA_REJECTED
+        - PENDING_HUMAN_SIGNATURE
+        - CONTRACT_SIGNED
+        - HITL_REJECTED
+        - CANCELLED
+        - SCHEDULE_ACTIVE
+        - SETTLED
+    CreateMandateRequest:
       type: object
+      additionalProperties: false
       required:
-        - username
-        - password
-      properties:
-        username:
-          type: string
-          example: "admin"
-        password:
-          type: string
-          format: password
-          example: "password123"
-
-    LoginResponse:
-      type: object
-      properties:
-        token:
-          type: string
-          description: JWT access token
-        type:
-          type: string
-          example: "Bearer"
-        expiresIn:
-          type: integer
-          description: Token expiration time in seconds
-          example: 86400
-
-    # Customer Schemas
-    CustomerResponse:
-      type: object
-      properties:
-        id:
-          type: integer
-          format: int64
-          example: 1
-        name:
-          type: string
-          example: "John"
-        surname:
-          type: string
-          example: "Smith"
-        fullName:
-          type: string
-          example: "John Smith"
-        creditLimit:
-          type: number
-          format: decimal
-          example: 100000.00
-        usedCreditLimit:
-          type: number
-          format: decimal
-          example: 25000.00
-        availableCreditLimit:
-          type: number
-          format: decimal
-          example: 75000.00
-
-    CreditInfoResponse:
-      type: object
-      properties:
-        creditLimit:
-          type: number
-          format: decimal
-          example: 100000.00
-        usedCredit:
-          type: number
-          format: decimal
-          example: 25000.00
-        availableCredit:
-          type: number
-          format: decimal
-          example: 75000.00
-        maximumLoanAmount:
-          type: number
-          format: decimal
-          example: 75000.00
-        creditRiskLevel:
-          type: string
-          enum: [LOW, MEDIUM, HIGH]
-          example: "LOW"
-
-    # Loan Schemas
-    CreateLoanRequest:
-      type: object
-      required:
+        - agentId
         - customerId
-        - loanAmount
-        - interestRate
-        - numberOfInstallments
+        - scopes
+        - maxFinancingMinor
+        - dailyAggregateCapMinor
+        - currency
+        - allowedAssetCategories
+        - expiresAt
       properties:
+        agentId:
+          $ref: "#/components/schemas/Identifier"
         customerId:
+          $ref: "#/components/schemas/Identifier"
+        scopes:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+        maxFinancingMinor:
           type: integer
           format: int64
           minimum: 1
-          example: 1
-        loanAmount:
-          type: number
-          format: decimal
-          minimum: 1.00
-          maximum: 1000000.00
-          example: 10000.00
-        interestRate:
-          type: number
-          format: decimal
-          minimum: 0.1
-          maximum: 0.5
-          example: 0.15
-          description: "Interest rate as decimal (0.15 = 15%)"
-        numberOfInstallments:
-          type: integer
-          enum: [6, 9, 12, 24]
-          example: 12
-
-    LoanResponse:
-      type: object
-      properties:
-        loanId:
-          type: string
-          format: uuid
-          example: "550e8400-e29b-41d4-a716-446655440000"
-        customerId:
+        dailyAggregateCapMinor:
           type: integer
           format: int64
-          example: 1
-        loanAmount:
-          type: number
-          format: decimal
-          example: 10000.00
-        totalAmount:
-          type: number
-          format: decimal
-          example: 11500.00
-          description: "Principal + Interest"
-        numberOfInstallments:
-          type: integer
-          example: 12
-        interestRate:
-          type: number
-          format: decimal
-          example: 0.15
-        createDate:
+          minimum: 1
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+        allowedAssetCategories:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+        expiresAt:
           type: string
           format: date-time
-          example: "2024-01-15T10:30:00Z"
-        isPaid:
-          type: boolean
-          example: false
-        remainingAmount:
-          type: number
-          format: decimal
-          example: 11500.00
-        remainingInstallments:
+    RevokeMandateRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 256
+    MandateResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - mandateId
+        - agentId
+        - customerId
+        - scopes
+        - maxFinancingMinor
+        - dailyAggregateCapMinor
+        - consumedDailyMinor
+        - currency
+        - allowedAssetCategories
+        - expiresAt
+        - revoked
+      properties:
+        mandateId:
+          $ref: "#/components/schemas/Identifier"
+        agentId:
+          $ref: "#/components/schemas/Identifier"
+        customerId:
+          $ref: "#/components/schemas/Identifier"
+        scopes:
+          type: array
+          items:
+            type: string
+        maxFinancingMinor:
           type: integer
-          example: 12
-        nextDueDate:
+          format: int64
+          minimum: 1
+        dailyAggregateCapMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        consumedDailyMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+        allowedAssetCategories:
+          type: array
+          items:
+            type: string
+        expiresAt:
+          type: string
+          format: date-time
+        revoked:
+          type: boolean
+    CreateMurabahaFinancingRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - mandateId
+        - customerId
+        - assetCategory
+        - assetDescription
+        - supplierRef
+        - costPriceMinor
+        - proposedMarkupMinor
+        - currency
+        - installmentCount
+        - shariaRuleVersion
+      properties:
+        mandateId:
+          $ref: "#/components/schemas/Identifier"
+        customerId:
+          $ref: "#/components/schemas/Identifier"
+        assetCategory:
+          type: string
+          minLength: 1
+          maxLength: 64
+        assetDescription:
+          type: string
+          minLength: 1
+          maxLength: 256
+        supplierRef:
+          $ref: "#/components/schemas/Identifier"
+        costPriceMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        proposedMarkupMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+        installmentCount:
+          type: integer
+          minimum: 1
+          maximum: 120
+        shariaRuleVersion:
+          type: string
+          minLength: 1
+          maxLength: 64
+    ScreenMurabahaRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - mandateId
+        - supplierOwnershipVerified
+        - fixedNonCompoundingPrice
+      properties:
+        mandateId:
+          $ref: "#/components/schemas/Identifier"
+        supplierOwnershipVerified:
+          type: boolean
+        fixedNonCompoundingPrice:
+          type: boolean
+    PrepareMurabahaContractRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - mandateId
+        - assetAcquisitionRef
+      properties:
+        mandateId:
+          $ref: "#/components/schemas/Identifier"
+        assetAcquisitionRef:
+          $ref: "#/components/schemas/Identifier"
+    HumanSignatureRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - humanSignerId
+        - signatureReference
+        - approved
+      properties:
+        humanSignerId:
+          $ref: "#/components/schemas/Identifier"
+        signatureReference:
+          $ref: "#/components/schemas/Identifier"
+        approved:
+          type: boolean
+    GenerateScheduleRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - mandateId
+        - firstDueDate
+      properties:
+        mandateId:
+          $ref: "#/components/schemas/Identifier"
+        firstDueDate:
           type: string
           format: date
-          example: "2024-02-01"
-
-    InstallmentResponse:
+    PayInstallmentRequest:
       type: object
+      additionalProperties: false
       properties:
-        installmentId:
+        daysLate:
+          type: integer
+          minimum: 0
+    EarlySettlementRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        ruleVersion:
+          type:
+            - string
+            - "null"
+    InstallmentPaymentResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - caseId
+        - paymentId
+        - installmentNumber
+        - status
+        - amountDueMinor
+        - amountPaidMinor
+        - daysLate
+        - lateChargeMinor
+        - charityDonationMinor
+        - servicerIncomeMinor
+        - interestAccruedMinor
+        - outstandingBalanceMinor
+        - currency
+        - paidAt
+      properties:
+        caseId:
+          $ref: "#/components/schemas/Identifier"
+        paymentId:
+          $ref: "#/components/schemas/Identifier"
+        installmentNumber:
+          type: integer
+          minimum: 1
+        status:
+          $ref: "#/components/schemas/CaseStatus"
+        amountDueMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        amountPaidMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        daysLate:
+          type: integer
+          minimum: 0
+        lateChargeMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        charityDonationMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        servicerIncomeMinor:
+          type: integer
+          format: int64
+          const: 0
+        interestAccruedMinor:
+          type: integer
+          format: int64
+          const: 0
+        outstandingBalanceMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+        paidAt:
           type: string
-          format: uuid
-          example: "660e8400-e29b-41d4-a716-446655440001"
-        amount:
-          type: number
-          format: decimal
-          example: 958.33
-        paidAmount:
-          type: number
-          format: decimal
-          example: 0.00
+          format: date-time
+    EarlySettlementResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - caseId
+        - status
+        - settlementAmountMinor
+        - earlySettlementPenaltyMinor
+        - outstandingBalanceMinor
+        - currency
+        - settledAt
+      properties:
+        caseId:
+          $ref: "#/components/schemas/Identifier"
+        status:
+          $ref: "#/components/schemas/CaseStatus"
+        settlementAmountMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        earlySettlementPenaltyMinor:
+          type: integer
+          format: int64
+          const: 0
+        outstandingBalanceMinor:
+          type: integer
+          format: int64
+          const: 0
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+        settledAt:
+          type: string
+          format: date-time
+    InstallmentItem:
+      type: object
+      additionalProperties: false
+      required:
+        - installmentNumber
+        - dueDate
+        - amountMinor
+        - currency
+      properties:
+        installmentNumber:
+          type: integer
+          minimum: 1
         dueDate:
           type: string
           format: date
-          example: "2024-02-01"
-        paymentDate:
-          type: string
-          format: date-time
-          nullable: true
-          example: null
-        isPaid:
-          type: boolean
-          example: false
-        isOverdue:
-          type: boolean
-          example: false
-        daysUntilDue:
+        amountMinor:
           type: integer
-          example: 15
-          description: "Positive = days until due, Negative = days overdue"
-
-    # Payment Schemas
-    PaymentRequest:
+          format: int64
+          minimum: 1
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+        status:
+          type: string
+        charityDonationMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        paidAt:
+          type:
+            - string
+            - "null"
+          format: date-time
+    MurabahaCaseResponse:
       type: object
+      additionalProperties: false
       required:
-        - paymentAmount
+        - caseId
+        - mandateId
+        - customerId
+        - assetCategory
+        - assetDescription
+        - supplierRef
+        - costPriceMinor
+        - markupMinor
+        - totalSaleMinor
+        - currency
+        - installmentCount
+        - shariaRuleVersion
+        - status
+        - humanSignatureRecorded
+        - installments
       properties:
-        paymentAmount:
-          type: number
-          format: decimal
-          minimum: 0.01
-          example: 2000.00
-
-    PaymentResponse:
-      type: object
-      properties:
-        paymentId:
+        caseId:
+          $ref: "#/components/schemas/Identifier"
+        mandateId:
+          $ref: "#/components/schemas/Identifier"
+        customerId:
+          $ref: "#/components/schemas/Identifier"
+        assetCategory:
           type: string
-          format: uuid
-          example: "770e8400-e29b-41d4-a716-446655440002"
-        loanId:
+        assetDescription:
           type: string
-          format: uuid
-          example: "550e8400-e29b-41d4-a716-446655440000"
-        paymentAmount:
-          type: number
-          format: decimal
-          example: 2000.00
-        installmentsPaid:
+        supplierRef:
+          type: string
+        costPriceMinor:
           type: integer
-          example: 2
-        totalAmountSpent:
-          type: number
-          format: decimal
-          example: 1916.66
-          description: "Amount after discounts/penalties"
-        isLoanFullyPaid:
+          format: int64
+        markupMinor:
+          type: integer
+          format: int64
+        totalSaleMinor:
+          type: integer
+          format: int64
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+        installmentCount:
+          type: integer
+        shariaRuleVersion:
+          type: string
+        status:
+          $ref: "#/components/schemas/CaseStatus"
+        assetAcquisitionRef:
+          type:
+            - string
+            - "null"
+        humanSignerId:
+          type:
+            - string
+            - "null"
+        signatureReference:
+          type:
+            - string
+            - "null"
+        humanSignatureRecorded:
           type: boolean
-          example: false
-        message:
-          type: string
-          example: "Paid 2 installment(s) for total amount 1916.66 (discount: 83.34)"
-
-    # Error Schemas
-    ErrorResponse:
-      type: object
-      properties:
-        errorCode:
-          type: string
-          example: "BUSINESS_ERROR"
-        message:
-          type: string
-          example: "Loan not found"
-        timestamp:
-          type: string
-          format: date-time
-          example: "2024-01-15T10:30:00Z"
-        path:
-          type: string
-          example: "/api/v1/loans/invalid-id"
-
-    ValidationErrorResponse:
-      type: object
-      properties:
-        errorCode:
-          type: string
-          example: "VALIDATION_ERROR"
-        message:
-          type: string
-          example: "Request validation failed"
-        timestamp:
-          type: string
-          format: date-time
-          example: "2024-01-15T10:30:00Z"
-        fieldErrors:
-          type: object
-          additionalProperties:
+        outstandingBalanceMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        accruedInterestMinor:
+          type: integer
+          format: int64
+          const: 0
+        charityDonationTotalMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        settlementAmountMinor:
+          type:
+            - integer
+            - "null"
+          format: int64
+        earlySettlementPenaltyMinor:
+          type: integer
+          format: int64
+          const: 0
+        screeningNotes:
+          type: array
+          items:
             type: string
-          example:
-            loanAmount: "Loan amount must be at least 1.00"
-            interestRate: "Interest rate must be between 0.1 and 0.5"
+        installments:
+          type: array
+          items:
+            $ref: "#/components/schemas/InstallmentItem"
+    OutboxEventView:
+      type: object
+      additionalProperties: false
+      required:
+        - ceId
+        - ceType
+        - ceSpecVersion
+        - ceSource
+        - ceTime
+        - traceparent
+        - mandateId
+        - topic
+        - partitionKey
+        - payloadJson
+        - confirmedAt
+      properties:
+        ceId:
+          type: string
+        ceType:
+          type: string
+        ceSpecVersion:
+          type: string
+          const: "1.0"
+        ceSource:
+          type: string
+        ceTime:
+          type: string
+          format: date-time
+        traceparent:
+          type: string
+        mandateId:
+          type: string
+        topic:
+          type: string
+        partitionKey:
+          type: string
+        payloadJson:
+          type: string
+        confirmedAt:
+          type: string
+          format: date-time
+    OutboxSnapshotResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - events
+      properties:
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/OutboxEventView"
+    ProblemDetails:
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - title
+        - status
+        - code
+        - detail
+        - instance
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+          minLength: 1
+          maxLength: 256
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+        detail:
+          type: string
+          minLength: 1
+          maxLength: 512
+        instance:
+          type: string
+          minLength: 1
+          maxLength: 256
+        fapiInteractionId:
+          type:
+            - string
+            - "null"
 
-    # System Schemas
     HealthResponse:
       type: object
+      additionalProperties: true
+      required:
+        - status
       properties:
         status:
           type: string
-          enum: [UP, DOWN]
-          example: "UP"
-        components:
-          type: object
-          properties:
-            db:
-              type: object
-              properties:
-                status:
-                  type: string
-                  example: "UP"
-            redis:
-              type: object
-              properties:
-                status:
-                  type: string
-                  example: "UP"
-            kafka:
-              type: object
-              properties:
-                status:
-                  type: string
-                  example: "UP"
-
-tags:
-  - name: Authentication
-    description: User authentication and authorization
-  - name: Customer Management
-    description: Customer information and credit management
-  - name: Loan Management
-    description: Loan creation and management operations
-  - name: Payment Processing
-    description: Payment processing and installment management
-  - name: System
-    description: System health and monitoring endpoints
+          enum:
+            - UP
+            - DOWN
+            - OUT_OF_SERVICE
+            - UNKNOWN

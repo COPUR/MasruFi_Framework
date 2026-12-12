@@ -26,6 +26,10 @@ channels:
         $ref: "#/components/messages/MurabahaContractSignedEvent"
       murabahaScheduleGenerated:
         $ref: "#/components/messages/MurabahaScheduleGeneratedEvent"
+      murabahaInstallmentPaid:
+        $ref: "#/components/messages/MurabahaInstallmentPaidEvent"
+      murabahaCaseSettled:
+        $ref: "#/components/messages/MurabahaCaseSettledEvent"
       murabahaAuditDecision:
         $ref: "#/components/messages/MurabahaAuditDecisionEvent"
 operations:
@@ -33,13 +37,15 @@ operations:
     action: send
     channel:
       $ref: "#/components/channels/amanahfiIslamicEvents"
-    summary: Publish MSF-J1 Murabaha domain and audit events via transactional outbox
+    summary: Publish MSF-J1..J3 Murabaha domain, cancellation, repayment, settlement, and audit events via transactional outbox
     messages:
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaRequested"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaShariaScreened"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaContractPrepared"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaContractSigned"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaScheduleGenerated"
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaInstallmentPaid"
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaCaseSettled"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaAuditDecision"
 components:
   schemas:
@@ -67,6 +73,8 @@ components:
             - evt.msf.murabaha.contract-prepared.v1
             - evt.msf.murabaha.contract-signed.v1
             - evt.msf.murabaha.schedule-generated.v1
+            - evt.msf.murabaha.instalment-paid.v1
+            - evt.msf.murabaha.case-settled.v1
             - evt.msf.murabaha.audit.v1
         ce_specversion:
           type: string
@@ -252,6 +260,92 @@ components:
         firstDueDate:
           type: string
           format: date
+    MurabahaInstallmentPaidPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - paymentId
+        - caseId
+        - mandateId
+        - installmentNumber
+        - amountDueMinor
+        - amountPaidMinor
+        - charityDonationMinor
+        - servicerIncomeMinor
+        - interestAccruedMinor
+        - outstandingBalanceMinor
+        - currency
+        - paidAt
+      properties:
+        paymentId:
+          type: string
+          minLength: 1
+        caseId:
+          type: string
+          minLength: 1
+        mandateId:
+          type: string
+          minLength: 1
+        installmentNumber:
+          type: integer
+          minimum: 1
+        amountDueMinor:
+          type: integer
+          minimum: 1
+        amountPaidMinor:
+          type: integer
+          minimum: 1
+        charityDonationMinor:
+          type: integer
+          minimum: 0
+        servicerIncomeMinor:
+          type: integer
+          const: 0
+        interestAccruedMinor:
+          type: integer
+          const: 0
+        outstandingBalanceMinor:
+          type: integer
+          minimum: 0
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        paidAt:
+          type: string
+          format: date-time
+    MurabahaCaseSettledPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - caseId
+        - mandateId
+        - settlementAmountMinor
+        - earlySettlementPenaltyMinor
+        - outstandingBalanceMinor
+        - currency
+        - settledAt
+      properties:
+        caseId:
+          type: string
+          minLength: 1
+        mandateId:
+          type: string
+          minLength: 1
+        settlementAmountMinor:
+          type: integer
+          minimum: 0
+        earlySettlementPenaltyMinor:
+          type: integer
+          const: 0
+        outstandingBalanceMinor:
+          type: integer
+          const: 0
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        settledAt:
+          type: string
+          format: date-time
     MurabahaAuditDecisionPayload:
       type: object
       additionalProperties: false
@@ -280,6 +374,8 @@ components:
           enum:
             - AGENT
             - HUMAN_SIGNER
+            - CUSTOMER
+            - SHARIA_AUDITOR
         decisionStage:
           type: string
           minLength: 1
@@ -288,6 +384,10 @@ components:
           enum:
             - ALLOWED
             - DENIED
+            - CANCELLED
+            - PAID
+            - CHARITY_SEGREGATED
+            - SETTLED
         shariaRuleVersion:
           type: string
           minLength: 1
@@ -333,6 +433,20 @@ components:
         $ref: "#/components/schemas/CloudEventsHeaders"
       payload:
         $ref: "#/components/schemas/MurabahaScheduleGeneratedPayload"
+    MurabahaInstallmentPaidEvent:
+      name: evt.msf.murabaha.instalment-paid.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/MurabahaInstallmentPaidPayload"
+    MurabahaCaseSettledEvent:
+      name: evt.msf.murabaha.case-settled.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/MurabahaCaseSettledPayload"
     MurabahaAuditDecisionEvent:
       name: evt.msf.murabaha.audit.v1
       contentType: application/json
