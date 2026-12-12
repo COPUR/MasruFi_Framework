@@ -6,6 +6,13 @@
     mandateId: null,
     caseId: null,
     nextInstallmentNumber: 1,
+    totalCalls: 0,
+    serverErrorCalls: 0,
+    lastLatencyMs: 0,
+    outboxCount: 0,
+    applicationCount: 0,
+    healthStatus: "CHECKING",
+    lastRuleVersion: "SB-MUR-2026.1",
   };
 
   const b64u = (buf) => {
@@ -79,13 +86,26 @@
     if (payload !== undefined) {
       headers["Content-Type"] = "application/json";
     }
-    const res = await fetch(path, {
-      method,
-      headers,
-      body: payload !== undefined ? JSON.stringify(payload) : undefined,
-    });
-    const data = await res.json().catch(() => ({}));
-    return { ok: res.ok, status: res.status, data };
+    const startedAt = performance.now();
+    try {
+      const res = await fetch(path, {
+        method,
+        headers,
+        body: payload !== undefined ? JSON.stringify(payload) : undefined,
+      });
+      state.totalCalls += 1;
+      state.lastLatencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+      if (res.status >= 500) {
+        state.serverErrorCalls += 1;
+      }
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok, status: res.status, data };
+    } catch (err) {
+      state.totalCalls += 1;
+      state.serverErrorCalls += 1;
+      state.lastLatencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+      throw err;
+    }
   }
 
   async function fapiCall(session, method, path, payload, idempotencyKey) {
@@ -107,6 +127,60 @@
     }
   }
 
+  function renderKpis() {
+    const appsEl = document.getElementById("kpiApplications");
+    const ruleEl = document.getElementById("kpiShariaRule");
+    const funnelEl = document.getElementById("kpiSigningFunnel");
+    const perfEl = document.getElementById("kpiPaymentPerformance");
+    const availEl = document.getElementById("kpiAvailability");
+    const latencyEl = document.getElementById("kpiLatencyMs");
+    const errRateEl = document.getElementById("kpiErrorRate");
+    const outboxEl = document.getElementById("kpiOutboxDepth");
+    if (!appsEl) return;
+
+    const statusText = (document.getElementById("caseStatus")?.textContent || "-").trim();
+    const balanceText = (document.getElementById("outstandingBalanceValue")?.textContent || "-").trim();
+    const schedText = (document.getElementById("scheduleTotalValue")?.textContent || "-").trim();
+    const ruleInput = (document.getElementById("shariaRuleInput")?.value || "").trim();
+
+    appsEl.textContent = String(state.applicationCount);
+    ruleEl.textContent = state.lastRuleVersion || ruleInput || "SB-MUR-2026.1";
+    funnelEl.textContent = statusText === "-" ? "IDLE" : statusText;
+    perfEl.textContent = balanceText !== "-" ? balanceText : (schedText !== "-" ? schedText : "0.00 AED");
+    availEl.textContent = state.healthStatus || "DOWN";
+    latencyEl.textContent = `${state.lastLatencyMs} ms`;
+    const errRate = state.totalCalls > 0 ? ((state.serverErrorCalls / state.totalCalls) * 100).toFixed(1) : "0.0";
+    errRateEl.textContent = `${errRate}%`;
+    outboxEl.textContent = String(state.outboxCount);
+  }
+
+  async function refreshDashboardKpis() {
+    await loadHealth();
+    if (state.agentToken && state.caseId) {
+      await refreshOutbox();
+    }
+    renderKpis();
+  }
+
+  function applyTheme(theme) {
+    const next = theme === "light" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    const btn = document.getElementById("themeToggleBtn");
+    if (btn) {
+      btn.setAttribute("aria-pressed", String(next === "light"));
+      btn.textContent = next === "light" ? "Switch to Dark Theme" : "Switch to Light Theme";
+    }
+  }
+
+  document.getElementById("themeToggleBtn")?.addEventListener("click", () => {
+    const current = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+    applyTheme(current === "light" ? "dark" : "light");
+  });
+
+  document.getElementById("refreshKpisBtn")?.addEventListener("click", async () => {
+    await refreshDashboardKpis();
+  });
+
   async function refreshOutbox() {
     if (!state.agentToken || !state.caseId) return;
     const snap = await fapiCall(
@@ -114,23 +188,32 @@
       "GET",
       `/api/v1/msf/murabaha/outbox?caseId=${encodeURIComponent(state.caseId)}`
     );
+    const events = snap.events || [];
+    state.outboxCount = events.length;
     const list = document.getElementById("outboxList");
     list.innerHTML = "";
-    for (const evt of snap.events || []) {
+    for (const evt of events) {
       const li = document.createElement("li");
       li.textContent = `${evt.ceType} | id=${evt.ceId} | traceparent=${evt.traceparent}`;
       list.appendChild(li);
     }
+    renderKpis();
   }
 
   async function loadHealth() {
+    const startedAt = performance.now();
     try {
       const res = await fetch("/actuator/health");
+      state.lastLatencyMs = Math.max(1, Math.round(performance.now() - startedAt));
       const data = await res.json();
-      document.getElementById("healthBadge").textContent = `Health: ${data.status || "DOWN"}`;
+      state.healthStatus = data.status || "DOWN";
+      document.getElementById("healthBadge").textContent = `Health: ${state.healthStatus}`;
     } catch {
+      state.lastLatencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+      state.healthStatus = "DOWN";
       document.getElementById("healthBadge").textContent = "Health: DOWN";
     }
+    renderKpis();
   }
 
   document.getElementById("signInBtn").addEventListener("click", async () => {
@@ -192,6 +275,8 @@
         shariaRuleVersion: "SB-MUR-2026.1",
       }, `ui-req-${runTag}`);
       state.caseId = created.caseId;
+      state.applicationCount += 1;
+      state.lastRuleVersion = created.shariaRuleVersion || "SB-MUR-2026.1";
       document.getElementById("caseIdValue").textContent = created.caseId;
       document.getElementById("caseStatus").textContent = created.status;
 
@@ -212,6 +297,7 @@
       document.getElementById("agentSignAttemptBtn").disabled = false;
       document.getElementById("preSignScheduleAttemptBtn").disabled = false;
       document.getElementById("revokeMandateBtn").disabled = false;
+      renderKpis();
     } catch (err) {
       showError("journeyError", err.message);
     }
@@ -247,6 +333,7 @@
       await refreshOutbox();
       document.getElementById("caseStatus").textContent = signed.status;
       document.getElementById("generateScheduleBtn").disabled = false;
+      renderKpis();
     } catch (err) {
       showError("journeyError", err.message);
     }
@@ -354,6 +441,7 @@
       document.getElementById("settleEarlyBtn").disabled = false;
       await refreshOutbox();
       document.getElementById("caseStatus").textContent = scheduled.status;
+      renderKpis();
     } catch (err) {
       showError("journeyError", err.message);
     }
@@ -381,6 +469,7 @@
       document.getElementById("guardOutcome").textContent =
         `Paid #${instNo} (${(paid.amountPaidMinor / 100).toFixed(2)} ${paid.currency}, interest=${paid.interestAccruedMinor})`;
       document.getElementById("caseStatus").textContent = paid.status;
+      renderKpis();
     } catch (err) {
       showError("journeyError", err.message);
     }
@@ -408,6 +497,7 @@
       document.getElementById("caseStatus").textContent = settled.status;
       document.getElementById("payInstalmentBtn").disabled = true;
       document.getElementById("settleEarlyBtn").disabled = true;
+      renderKpis();
     } catch (err) {
       showError("journeyError", err.message);
     }
@@ -494,10 +584,13 @@
       document.getElementById("shariaGuardStatus").textContent = caseResp.status;
       document.getElementById("shariaGuardDetail").textContent =
         `outcome=${outcomeLabel} | screenHttp=${screenRes.status} | contractHttp=${contractRes.status} | contractPreparedEvent=${hasPrepared}`;
+      renderKpis();
     } catch (err) {
       showError("journeyError", err.message);
     }
   });
 
+  const prefersLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
+  applyTheme(prefersLight ? "light" : "dark");
   loadHealth();
 })();
