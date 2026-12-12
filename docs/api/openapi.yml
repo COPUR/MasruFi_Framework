@@ -25,6 +25,8 @@ tags:
     description: MSF-J1 Murabaha financing request, Sharia screening, contract, HITL sign, and schedule.
   - name: Outbox
     description: CloudEvents outbox inspection for evt.msf.murabaha.* events.
+  - name: Contracts
+    description: Portfolio catalog of the six MasruFi Islamic financing contract models and migration status.
   - name: Operations
     description: Service liveness and readiness operational probes.
 security:
@@ -455,6 +457,53 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthResponse"
+  /api/v1/msf/contracts:
+    get:
+      operationId: listIslamicContracts
+      tags:
+        - Contracts
+      summary: List all six Islamic financing contract models and their service/API maturity
+      parameters:
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Six Islamic financing contracts ordered by migration sequence.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IslamicContractCatalogResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/msf/contracts/{contractType}:
+    get:
+      operationId: getIslamicContract
+      tags:
+        - Contracts
+      summary: Retrieve service and migration metadata for a single Islamic contract model
+      parameters:
+        - name: contractType
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/IslamicContractType"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Contract model metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IslamicContractSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 components:
   securitySchemes:
     bearerAuth:
@@ -1118,3 +1167,72 @@ components:
             - DOWN
             - OUT_OF_SERVICE
             - UNKNOWN
+    IslamicContractType:
+      type: string
+      enum:
+        - MURABAHA
+        - QARD_HASSAN
+        - IJARAH
+        - MUSHARAKAH
+        - ISTISNA
+        - SALAM
+    IslamicContractSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - contractType
+        - displayName
+        - arabicTransliteration
+        - shariaStandard
+        - domainClass
+        - repositoryPort
+        - applicationServiceClass
+        - apiBasePath
+        - lifecycleStage
+        - migrationOrder
+        - capabilities
+      properties:
+        contractType:
+          $ref: "#/components/schemas/IslamicContractType"
+        displayName:
+          type: string
+        arabicTransliteration:
+          type: string
+        shariaStandard:
+          type: string
+        domainClass:
+          type: string
+        repositoryPort:
+          type: string
+        applicationServiceClass:
+          type: string
+        apiBasePath:
+          type: string
+        lifecycleStage:
+          type: string
+          enum:
+            - PRODUCTION_E2E
+            - SERVICE_API_LIVE
+            - DOMAIN_PORT_READY
+        migrationOrder:
+          type: integer
+          minimum: 1
+          maximum: 6
+        capabilities:
+          type: array
+          items:
+            type: string
+    IslamicContractCatalogResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - totalCount
+        - contracts
+      properties:
+        totalCount:
+          type: integer
+          const: 6
+        contracts:
+          type: array
+          items:
+            $ref: "#/components/schemas/IslamicContractSummary"
