@@ -14,9 +14,12 @@ The table below reflects [`api-manifest.yaml`](api-manifest.yaml) and the reposi
 
 | Service | Interface (REST / event / MCP) | Version | Exposure (public / partner / internal) | Spec (Swagger / OpenAPI / AsyncAPI / MCP) | ASP catalog |
 |---|---|---|---|---|---|
-| `msf-murabaha-api` | REST (OpenAPI 3.1.0) | `1.0.0` | `partner` | [`docs/contracts/openapi/msf-murabaha-v1.yaml`](docs/contracts/openapi/msf-murabaha-v1.yaml) | Manifest [`api-manifest.yaml`](api-manifest.yaml) (ASP sync pending `PLT-76`) |
+| `msf-murabaha-api` | REST (OpenAPI 3.1.0) | `1.0.0` | `partner` | [`docs/contracts/openapi/msf-murabaha-v1.yaml`](docs/contracts/openapi/msf-murabaha-v1.yaml) · [`docs/api/openapi.yml`](docs/api/openapi.yml) | Manifest [`api-manifest.yaml`](api-manifest.yaml) (ASP sync pending `PLT-76`; root spec aligned `MSF-19`) |
+| `msf-ai-assistant-api` | REST (OpenAPI 3.1.0) | `1.0.0` | `internal` | [`docs/contracts/openapi/msf-ai-assistant-v1.yaml`](docs/contracts/openapi/msf-ai-assistant-v1.yaml) | Manifest [`api-manifest.yaml`](api-manifest.yaml) (ASP sync pending `PLT-76`) |
+| `msf-loans-api` | REST (OpenAPI 3.1.0) | `1.0.0` | `internal` | [`docs/contracts/openapi/msf-loans-v1.yaml`](docs/contracts/openapi/msf-loans-v1.yaml) | Manifest [`api-manifest.yaml`](api-manifest.yaml) (ASP sync pending `PLT-76`) |
 | `msf-murabaha-events` | event (AsyncAPI 3.0.0 / CloudEvents 1.0) | `1.0.0` | `internal` | [`docs/contracts/asyncapi/msf-murabaha-events-v1.yaml`](docs/contracts/asyncapi/msf-murabaha-events-v1.yaml) | Manifest [`api-manifest.yaml`](api-manifest.yaml) (ASP sync pending `PLT-76`) |
-| `msf-murabaha-main` *(aligned OpenAPI 3.1.0)* | REST (OpenAPI 3.1.0) | `1.0.0` | `partner` | [`docs/api/openapi.yml`](docs/api/openapi.yml) | Aligned with `msf-murabaha-v1.yaml` (`MSF-19`) |
+| `msf-security-audit-events` | event (AsyncAPI 3.0.0 / CloudEvents 1.0) | `1.0.0` | `internal` | [`docs/contracts/asyncapi/msf-security-audit-events-v1.yaml`](docs/contracts/asyncapi/msf-security-audit-events-v1.yaml) | Manifest [`api-manifest.yaml`](api-manifest.yaml) (ASP sync pending `PLT-76`) |
+| `msf-loan-events` | event (AsyncAPI 3.0.0 / CloudEvents 1.0) | `1.0.0` | `internal` | [`docs/contracts/asyncapi/msf-loan-events-v1.yaml`](docs/contracts/asyncapi/msf-loan-events-v1.yaml) | Manifest [`api-manifest.yaml`](api-manifest.yaml) (ASP sync pending `PLT-76`) |
 
 ## 3. ASP registration (Api-Souq-Plus)
 

@@ -25,6 +25,8 @@ tags:
     description: MSF-J1 Murabaha financing request, Sharia screening, contract, HITL sign, and schedule.
   - name: Outbox
     description: CloudEvents outbox inspection for evt.msf.murabaha.* events.
+  - name: Operations
+    description: Service liveness and readiness operational probes.
 security:
   - bearerAuth: []
     dpopProof: []
@@ -447,12 +449,19 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthResponse"
+        "503":
+          description: Service is unhealthy or shutting down
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: FAPI 2.0 JWT access token passed as Authorization Bearer or Authorization DPoP alongside a bound DPoP proof.
     dpopProof:
       type: apiKey
       in: header

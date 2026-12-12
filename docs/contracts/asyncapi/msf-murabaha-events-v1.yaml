@@ -73,6 +73,8 @@ components:
             - evt.msf.murabaha.contract-prepared.v1
             - evt.msf.murabaha.contract-signed.v1
             - evt.msf.murabaha.schedule-generated.v1
+            - evt.msf.murabaha.instalment-paid.v1
+            - evt.msf.murabaha.case-settled.v1
             - evt.msf.murabaha.audit.v1
         ce_specversion:
           type: string
