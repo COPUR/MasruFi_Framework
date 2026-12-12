@@ -186,6 +186,9 @@ public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
             (fapiId == null || fapiId.isBlank()) ? null : fapiId
         );
         response.setStatus(status.value());
+        if (isValidUuid(fapiId)) {
+            response.setHeader("X-FAPI-Interaction-ID", fapiId);
+        }
         if (status == HttpStatus.UNAUTHORIZED) {
             response.setHeader("WWW-Authenticate", "DPoP");
         }
