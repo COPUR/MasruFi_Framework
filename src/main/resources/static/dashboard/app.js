@@ -181,6 +181,34 @@
     await refreshDashboardKpis();
   });
 
+  async function loadContractCatalog() {
+    if (!state.agentToken) return;
+    const snap = await fapiCall(
+      { token: state.agentToken, dpopKeyPair: state.agentDpop },
+      "GET",
+      "/api/v1/msf/contracts"
+    );
+    const list = document.getElementById("contractCatalogList");
+    if (!list) return;
+    list.innerHTML = "";
+    for (const item of snap.contracts || []) {
+      const li = document.createElement("li");
+      li.dataset.contractType = item.contractType;
+      li.textContent = `#${item.migrationOrder} ${item.contractType} (${item.lifecycleStage}) | ${item.shariaStandard} | api=${item.apiBasePath}`;
+      list.appendChild(li);
+    }
+    renderKpis();
+  }
+
+  document.getElementById("loadContractsBtn")?.addEventListener("click", async () => {
+    showError("journeyError", "");
+    try {
+      await loadContractCatalog();
+    } catch (err) {
+      showError("journeyError", err.message);
+    }
+  });
+
   async function refreshOutbox() {
     if (!state.agentToken || !state.caseId) return;
     const snap = await fapiCall(
@@ -229,6 +257,11 @@
         `Authenticated as ${issued.subject} (DPoP-bound, roles: ${issued.roles.join(", ")})`;
       document.getElementById("runAgentFlowBtn").disabled = false;
       document.getElementById("runShariaCheckBtn").disabled = false;
+      const loadContractsBtn = document.getElementById("loadContractsBtn");
+      if (loadContractsBtn) {
+        loadContractsBtn.disabled = false;
+      }
+      await loadContractCatalog();
     } catch (err) {
       showError("authError", err.message);
     }
