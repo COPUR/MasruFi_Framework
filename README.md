@@ -16,7 +16,7 @@ The table below reflects [`api-manifest.yaml`](api-manifest.yaml) and the reposi
 |---|---|---|---|---|---|
 | `msf-murabaha-api` | REST (OpenAPI 3.1.0) | `1.0.0` | `partner` | [`docs/contracts/openapi/msf-murabaha-v1.yaml`](docs/contracts/openapi/msf-murabaha-v1.yaml) | Manifest [`api-manifest.yaml`](api-manifest.yaml) (ASP sync pending `PLT-76`) |
 | `msf-murabaha-events` | event (AsyncAPI 3.0.0 / CloudEvents 1.0) | `1.0.0` | `internal` | [`docs/contracts/asyncapi/msf-murabaha-events-v1.yaml`](docs/contracts/asyncapi/msf-murabaha-events-v1.yaml) | Manifest [`api-manifest.yaml`](api-manifest.yaml) (ASP sync pending `PLT-76`) |
-| `masrufi-loan-reference` *(legacy reference spec)* | REST (OpenAPI 3.0.3) | `1.0.0` | `internal` | [`docs/api/openapi.yml`](docs/api/openapi.yml) | Legacy reference |
+| `msf-murabaha-main` *(aligned OpenAPI 3.1.0)* | REST (OpenAPI 3.1.0) | `1.0.0` | `partner` | [`docs/api/openapi.yml`](docs/api/openapi.yml) | Aligned with `msf-murabaha-v1.yaml` (`MSF-19`) |
 
 ## 3. ASP registration (Api-Souq-Plus)
 

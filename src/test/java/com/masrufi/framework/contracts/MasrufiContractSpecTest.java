@@ -299,4 +299,143 @@ class MasrufiContractSpecTest {
         List<Error> wfErrs = wfPayloadSchema.validate(wfOutbox.payloadJson(), InputFormat.JSON);
         assertTrue(wfErrs.isEmpty(), "LoanWaterfallAllocatedPayload mismatch: " + wfErrs);
     }
+
+    @Test
+    void mainOpenApiDocAlignsWithMurabahaOpenApi31AndExcludesLegacyLoanStubs() throws Exception {
+        Path mainOpenApiPath = Path.of("docs/api/openapi.yml");
+        Path murabahaOpenApiPath = Path.of("docs/contracts/openapi/msf-murabaha-v1.yaml");
+        Path manifestPath = Path.of("api-manifest.yaml");
+
+        String mainRaw = Files.readString(mainOpenApiPath);
+        assertFalse(mainRaw.contains("nullable: true"), "OpenAPI 3.1 must not use OpenAPI 3.0 nullable: true");
+
+        JsonNode mainDoc = yamlMapper.readTree(mainRaw);
+        JsonNode murabahaDoc = yamlMapper.readTree(Files.readString(murabahaOpenApiPath));
+
+        assertEquals("3.1.0", mainDoc.path("openapi").asText(), "docs/api/openapi.yml must use OpenAPI 3.1.0");
+        assertEquals(
+            "https://json-schema.org/draft/2020-12/schema",
+            mainDoc.path("jsonSchemaDialect").asText(),
+            "docs/api/openapi.yml must declare Draft 2020-12 dialect"
+        );
+
+        JsonNode mainPaths = mainDoc.path("paths");
+        assertTrue(mainPaths.has("/actuator/health"), "docs/api/openapi.yml must expose /actuator/health");
+        assertFalse(mainPaths.has("/api/v1/auth/login"), "Legacy loan stub /api/v1/auth/login must be removed");
+        assertFalse(mainPaths.has("/api/v1/customers"), "Legacy loan stub /api/v1/customers must be removed");
+        assertFalse(
+            mainPaths.has("/api/v1/loans/{loanId}/installments"),
+            "Legacy loan stub /api/v1/loans/{loanId}/installments must be removed"
+        );
+
+        var pathNames = murabahaDoc.path("paths").fieldNames();
+        int alignedCount = 0;
+        while (pathNames.hasNext()) {
+            String path = pathNames.next();
+            assertTrue(mainPaths.has(path), "docs/api/openapi.yml missing aligned Murabaha path: " + path);
+            alignedCount++;
+        }
+        assertTrue(alignedCount >= 12, "Expected at least 12 Murabaha endpoints aligned");
+        assertTrue(mainPaths.has("/api/v1/msf/mandates/{mandateId}/revoke"));
+        assertTrue(mainPaths.has("/api/v1/msf/murabaha/requests/{caseId}/instalments/{installmentNumber}/pay"));
+        assertTrue(mainPaths.has("/api/v1/msf/murabaha/requests/{caseId}/settle"));
+
+        JsonNode manifest = yamlMapper.readTree(Files.readString(manifestPath));
+        List<String> cards = new ArrayList<>();
+        manifest.path("kaneoCards").forEach(node -> cards.add(node.asText()));
+        assertTrue(cards.contains("MSF-19"), "api-manifest.yaml kaneoCards must reference MSF-19");
+    }
+
+    @Test
+    void murabahaCancellationRepaymentAndSettlementEventsValidateAgainstAsyncApi30() throws Exception {
+        JsonNode asyncApi = yamlMapper.readTree(
+            Files.readString(Path.of("docs/contracts/asyncapi/msf-murabaha-events-v1.yaml"))
+        );
+        JsonNode schemas = asyncApi.path("components").path("schemas");
+        JsonNode messages = asyncApi.path("components").path("messages");
+        JsonNode channelMessages = asyncApi.path("channels").path("amanahfiIslamicEvents").path("messages");
+
+        for (String schemaName : List.of("MurabahaInstallmentPaidPayload", "MurabahaCaseSettledPayload")) {
+            JsonNode schema = schemas.path(schemaName);
+            assertFalse(schema.isMissingNode(), "Missing AsyncAPI schema: " + schemaName);
+            assertFalse(
+                schema.path("additionalProperties").asBoolean(true),
+                schemaName + " must set additionalProperties: false"
+            );
+        }
+
+        assertEquals("evt.msf.murabaha.instalment-paid.v1", messages.path("MurabahaInstallmentPaidEvent").path("name").asText());
+        assertEquals("evt.msf.murabaha.case-settled.v1", messages.path("MurabahaCaseSettledEvent").path("name").asText());
+        assertFalse(channelMessages.path("murabahaInstallmentPaid").isMissingNode());
+        assertFalse(channelMessages.path("murabahaCaseSettled").isMissingNode());
+
+        SchemaRegistry registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12);
+        Schema paidSchema = registry.getSchema(schemas.path("MurabahaInstallmentPaidPayload"));
+        Schema settledSchema = registry.getSchema(schemas.path("MurabahaCaseSettledPayload"));
+        Schema auditSchema = registry.getSchema(schemas.path("MurabahaAuditDecisionPayload"));
+
+        String validPaidJson = """
+            {
+              "paymentId": "pay-12345678",
+              "caseId": "mrb-12345678",
+              "mandateId": "mnd-12345678",
+              "installmentNumber": 3,
+              "amountDueMinor": 450000,
+              "amountPaidMinor": 450000,
+              "charityDonationMinor": 5000,
+              "servicerIncomeMinor": 0,
+              "interestAccruedMinor": 0,
+              "outstandingBalanceMinor": 9450000,
+              "currency": "AED",
+              "paidAt": "2026-12-12T04:15:00Z"
+            }
+            """;
+        assertTrue(paidSchema.validate(validPaidJson, InputFormat.JSON).isEmpty());
+
+        String ribaViolatingPaidJson = validPaidJson.replace("\"interestAccruedMinor\": 0", "\"interestAccruedMinor\": 100");
+        assertFalse(
+            paidSchema.validate(ribaViolatingPaidJson, InputFormat.JSON).isEmpty(),
+            "AsyncAPI schema must reject non-zero interestAccruedMinor"
+        );
+
+        String validSettledJson = """
+            {
+              "caseId": "mrb-12345678",
+              "mandateId": "mnd-12345678",
+              "settlementAmountMinor": 9900000,
+              "earlySettlementPenaltyMinor": 0,
+              "outstandingBalanceMinor": 0,
+              "currency": "AED",
+              "settledAt": "2026-12-12T04:16:00Z"
+            }
+            """;
+        assertTrue(settledSchema.validate(validSettledJson, InputFormat.JSON).isEmpty());
+
+        String penaltySettledJson = validSettledJson.replace("\"earlySettlementPenaltyMinor\": 0", "\"earlySettlementPenaltyMinor\": 500");
+        assertFalse(
+            settledSchema.validate(penaltySettledJson, InputFormat.JSON).isEmpty(),
+            "AsyncAPI schema must reject non-zero earlySettlementPenaltyMinor"
+        );
+
+        String auditCancelJson = """
+            {
+              "caseId": "mrb-12345678",
+              "mandateId": "mnd-12345678",
+              "actorId": "sharia-auditor-01",
+              "actorType": "SHARIA_AUDITOR",
+              "decisionStage": "MANDATE_REVOKED_CANCEL",
+              "outcome": "CANCELLED",
+              "shariaRuleVersion": "SB-MUR-2026.1",
+              "fapiInteractionId": "11111111-1111-4111-8111-111111111111",
+              "occurredAt": "2026-12-12T04:17:00Z"
+            }
+            """;
+        assertTrue(auditSchema.validate(auditCancelJson, InputFormat.JSON).isEmpty());
+
+        String auditCharityJson = auditCancelJson
+            .replace("\"actorType\": \"SHARIA_AUDITOR\"", "\"actorType\": \"CUSTOMER\"")
+            .replace("\"decisionStage\": \"MANDATE_REVOKED_CANCEL\"", "\"decisionStage\": \"REPAY_INSTALMENT\"")
+            .replace("\"outcome\": \"CANCELLED\"", "\"outcome\": \"CHARITY_SEGREGATED\"");
+        assertTrue(auditSchema.validate(auditCharityJson, InputFormat.JSON).isEmpty());
+    }
 }
