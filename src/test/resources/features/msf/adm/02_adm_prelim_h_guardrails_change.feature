@@ -15,9 +15,8 @@ Feature: MSF ADM guardrails and change rules
     When the agent requests murabaha financing for a "car" costing 100000.00 AED under mandate "M-1"
     Then no call leaves the "MSF" product family
 
-  @adm-prelim @p0 @regression @mvp-v0.2 @UC-LN-19 @gap
+  @adm-prelim @kill-switch @p0 @regression @mvp-v0.2 @UC-LN-19
   Scenario: An engaged kill switch stops the agent from starting murabaha cases
-    # GAP: verify a per-agent kill switch exists in MasruFi_Framework PR #3
     Given the kill switch for agent "agent-1" is engaged
     When the agent requests murabaha financing for a "car" costing 100000.00 AED under mandate "M-1"
     Then the request is forbidden

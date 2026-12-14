@@ -9,6 +9,7 @@ import com.masrufi.framework.application.waterfall.PartialPaymentDisposition;
 import com.masrufi.framework.application.waterfall.RegulatoryComplianceReport;
 import com.masrufi.framework.application.waterfall.WaterfallAllocationResult;
 import com.masrufi.framework.domain.common.Money;
+import com.masrufi.framework.domain.murabaha.journey.AgentKillSwitch;
 import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseStatus;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaFinancingCase;
@@ -351,8 +352,48 @@ public final class MurabahaDomainSnapshots {
         }
     }
 
+    public record KillSwitchSnapshot(
+        String agentId,
+        boolean engaged,
+        String reason,
+        String engagedBy,
+        Instant engagedAt,
+        String releasedBy,
+        Instant releasedAt,
+        long version
+    ) {
+        public static KillSwitchSnapshot from(AgentKillSwitch ks) {
+            return new KillSwitchSnapshot(
+                ks.getAgentId(),
+                ks.isEngaged(),
+                ks.getReason(),
+                ks.getEngagedBy(),
+                ks.getEngagedAt(),
+                ks.getReleasedBy(),
+                ks.getReleasedAt(),
+                ks.getVersion()
+            );
+        }
+
+        public AgentKillSwitch toDomain() {
+            return AgentKillSwitch.rehydrate(
+                agentId,
+                engaged,
+                reason,
+                engagedBy,
+                engagedAt,
+                releasedBy,
+                releasedAt,
+                version
+            );
+        }
+    }
+
     public static String serializeDomainObject(Object value, ObjectMapper mapper) {
         try {
+            if (value instanceof AgentKillSwitch killSwitch) {
+                return mapper.writeValueAsString(KillSwitchSnapshot.from(killSwitch));
+            }
             if (value instanceof AgentMandate mandate) {
                 return mapper.writeValueAsString(MandateSnapshot.from(mandate));
             }
@@ -374,6 +415,9 @@ public final class MurabahaDomainSnapshots {
     @SuppressWarnings("unchecked")
     public static <T> T deserializeDomainObject(String json, Class<T> targetType, ObjectMapper mapper) {
         try {
+            if (AgentKillSwitch.class.equals(targetType)) {
+                return (T) mapper.readValue(json, KillSwitchSnapshot.class).toDomain();
+            }
             if (AgentMandate.class.equals(targetType)) {
                 return (T) mapper.readValue(json, MandateSnapshot.class).toDomain();
             }

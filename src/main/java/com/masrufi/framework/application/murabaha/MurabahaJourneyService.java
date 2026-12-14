@@ -55,6 +55,7 @@ public class MurabahaJourneyService {
     private final Clock clock;
     private final IdempotencyStore idempotencyStore;
     private final MurabahaRepaymentLedgerPort repaymentLedger;
+    private final AgentKillSwitchService killSwitchService;
 
     @Autowired
     public MurabahaJourneyService(
@@ -66,7 +67,8 @@ public class MurabahaJourneyService {
         ObjectMapper objectMapper,
         ObjectProvider<Clock> clockProvider,
         ObjectProvider<MurabahaRepaymentLedgerPort> repaymentLedgerProvider,
-        ObjectProvider<IdempotencyProperties> idempotencyPropertiesProvider
+        ObjectProvider<IdempotencyProperties> idempotencyPropertiesProvider,
+        ObjectProvider<AgentKillSwitchService> killSwitchServiceProvider
     ) {
         this(
             ruleCatalog,
@@ -79,7 +81,8 @@ public class MurabahaJourneyService {
             repaymentLedgerProvider.getIfAvailable(),
             idempotencyPropertiesProvider != null
                 ? idempotencyPropertiesProvider.getIfAvailable(IdempotencyProperties::new)
-                : new IdempotencyProperties()
+                : new IdempotencyProperties(),
+            killSwitchServiceProvider != null ? killSwitchServiceProvider.getIfAvailable() : null
         );
     }
 
@@ -160,6 +163,32 @@ public class MurabahaJourneyService {
         MurabahaRepaymentLedgerPort repaymentLedger,
         IdempotencyProperties idempotencyProperties
     ) {
+        this(
+            ruleCatalog,
+            mandateRepository,
+            caseRepository,
+            outboxPublisher,
+            idempotencyRepository,
+            objectMapper,
+            clock,
+            repaymentLedger,
+            idempotencyProperties,
+            null
+        );
+    }
+
+    private MurabahaJourneyService(
+        ShariaBoardRuleCatalog ruleCatalog,
+        AgentMandateRepositoryPort mandateRepository,
+        MurabahaCaseRepositoryPort caseRepository,
+        OutboxPublishPort outboxPublisher,
+        IdempotencyRepositoryPort idempotencyRepository,
+        ObjectMapper objectMapper,
+        Clock clock,
+        MurabahaRepaymentLedgerPort repaymentLedger,
+        IdempotencyProperties idempotencyProperties,
+        AgentKillSwitchService killSwitchService
+    ) {
         this.ruleCatalog = Objects.requireNonNull(ruleCatalog, "ruleCatalog must not be null");
         this.mandateRepository = Objects.requireNonNull(mandateRepository, "mandateRepository must not be null");
         this.caseRepository = Objects.requireNonNull(caseRepository, "caseRepository must not be null");
@@ -167,6 +196,7 @@ public class MurabahaJourneyService {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.repaymentLedger = repaymentLedger;
+        this.killSwitchService = killSwitchService;
         IdempotencyProperties props = Objects.requireNonNull(
             idempotencyProperties,
             "idempotencyProperties must not be null"
@@ -303,6 +333,9 @@ public class MurabahaJourneyService {
         String shariaRuleVersion
     ) {
         String validTraceparent = resolveTraceparent(traceparent);
+        if (killSwitchService != null) {
+            killSwitchService.assertAgentAllowed(actorId);
+        }
         String fp = IdempotencyStore.fingerprint(
             "request:" + actorId + "|" + mandateId + "|" + customerId + "|" + assetCategory + "|"
                 + assetDescription + "|" + supplierRef + "|" + costPriceMinor + "|"
@@ -385,6 +418,9 @@ public class MurabahaJourneyService {
         boolean fixedNonCompoundingPrice
     ) {
         String validTraceparent = resolveTraceparent(traceparent);
+        if (killSwitchService != null) {
+            killSwitchService.assertAgentAllowed(actorId);
+        }
         String fp = IdempotencyStore.fingerprint(
             "screen:" + actorId + "|" + caseId + "|" + mandateId + "|"
                 + supplierOwnershipVerified + "|" + fixedNonCompoundingPrice
@@ -463,6 +499,9 @@ public class MurabahaJourneyService {
         String assetAcquisitionRef
     ) {
         String validTraceparent = resolveTraceparent(traceparent);
+        if (killSwitchService != null) {
+            killSwitchService.assertAgentAllowed(actorId);
+        }
         String fp = IdempotencyStore.fingerprint(
             "contract:" + actorId + "|" + caseId + "|" + mandateId + "|" + assetAcquisitionRef
         );
@@ -588,6 +627,9 @@ public class MurabahaJourneyService {
         LocalDate firstDueDate
     ) {
         String validTraceparent = resolveTraceparent(traceparent);
+        if (killSwitchService != null) {
+            killSwitchService.assertAgentAllowed(actorId);
+        }
         String fp = IdempotencyStore.fingerprint(
             "schedule:" + actorId + "|" + caseId + "|" + mandateId + "|" + firstDueDate
         );
@@ -651,6 +693,9 @@ public class MurabahaJourneyService {
         int daysLate
     ) {
         String validTraceparent = resolveTraceparent(traceparent);
+        if (killSwitchService != null) {
+            killSwitchService.assertAgentAllowed(actorId);
+        }
         String fp = IdempotencyStore.fingerprint(
             "pay:" + actorId + "|" + caseId + "|" + installmentNumber + "|" + daysLate
         );
@@ -755,6 +800,9 @@ public class MurabahaJourneyService {
         String ruleVersion
     ) {
         String validTraceparent = resolveTraceparent(traceparent);
+        if (killSwitchService != null) {
+            killSwitchService.assertAgentAllowed(actorId);
+        }
         String effectiveRule = (ruleVersion == null || ruleVersion.isBlank()) ? "SB-MUR-2026.1" : ruleVersion;
         String fp = IdempotencyStore.fingerprint(
             "settle:" + actorId + "|" + caseId + "|" + effectiveRule
