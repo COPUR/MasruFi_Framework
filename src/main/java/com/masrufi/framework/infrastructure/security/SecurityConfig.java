@@ -64,7 +64,11 @@ public class SecurityConfig {
             )
             .exceptionHandling(eh -> eh
                 .authenticationEntryPoint((request, response, authException) -> {
+                    String fapiId = request.getHeader("X-FAPI-Interaction-ID");
                     response.setStatus(HttpStatus.UNAUTHORIZED.value());
+                    if (Fapi2ControllerSecurityInterceptor.isValidUuid(fapiId)) {
+                        response.setHeader("X-FAPI-Interaction-ID", fapiId);
+                    }
                     response.setHeader("WWW-Authenticate", "DPoP");
                     response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
                     objectMapper.writeValue(
@@ -76,12 +80,16 @@ public class SecurityConfig {
                             "unauthorized",
                             "Authentication is required",
                             request.getRequestURI(),
-                            request.getHeader("X-FAPI-Interaction-ID")
+                            fapiId
                         )
                     );
                 })
                 .accessDeniedHandler((request, response, accessDeniedException) -> {
+                    String fapiId = request.getHeader("X-FAPI-Interaction-ID");
                     response.setStatus(HttpStatus.FORBIDDEN.value());
+                    if (Fapi2ControllerSecurityInterceptor.isValidUuid(fapiId)) {
+                        response.setHeader("X-FAPI-Interaction-ID", fapiId);
+                    }
                     response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
                     objectMapper.writeValue(
                         response.getWriter(),
@@ -92,7 +100,7 @@ public class SecurityConfig {
                             "forbidden",
                             "Actor lacks required role or authority",
                             request.getRequestURI(),
-                            request.getHeader("X-FAPI-Interaction-ID")
+                            fapiId
                         )
                     );
                 })

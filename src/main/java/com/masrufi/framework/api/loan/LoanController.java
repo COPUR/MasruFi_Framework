@@ -1,6 +1,8 @@
 package com.masrufi.framework.api.loan;
 
 import com.masrufi.framework.api.loan.LoanDtos.CreateLoanRequest;
+import com.masrufi.framework.api.loan.LoanDtos.IdempotencyStatusResponse;
+import com.masrufi.framework.api.loan.LoanDtos.LoanPaymentHistoryResponse;
 import com.masrufi.framework.api.loan.LoanDtos.LoanPaymentReceiptResponse;
 import com.masrufi.framework.api.loan.LoanDtos.LoanSummaryResponse;
 import com.masrufi.framework.api.loan.LoanDtos.ProcessLoanPaymentRequest;
@@ -8,6 +10,7 @@ import com.masrufi.framework.api.loan.LoanDtos.ProcessWaterfallPaymentRequest;
 import com.masrufi.framework.api.loan.LoanDtos.WaterfallAllocationResponse;
 import com.masrufi.framework.application.loan.LoanOrchestrationService;
 import com.masrufi.framework.application.murabaha.MurabahaJourneyService;
+import com.masrufi.framework.application.service.LoanNotFoundException;
 import com.masrufi.framework.application.waterfall.WaterfallAllocationResult;
 import com.masrufi.framework.infrastructure.security.DPoPSecured;
 import com.masrufi.framework.infrastructure.security.FAPISecured;
@@ -16,6 +19,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import java.net.URI;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import org.springframework.http.HttpHeaders;
@@ -141,6 +145,29 @@ public class LoanController {
             .body(loans);
     }
 
+    @GetMapping(path = "/{loanId}/payments", produces = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'BORROWER', 'LOAN_OFFICER', 'UNDERWRITER', 'ADMIN')")
+    public ResponseEntity<LoanPaymentHistoryResponse> getLoanPaymentHistory(
+        Authentication authentication,
+        @PathVariable("loanId") @NotBlank String loanId,
+        @RequestHeader("X-FAPI-Interaction-ID") @NotBlank @Pattern(regexp = UUID_REGEX, message = UUID_MSG) String fapiInteractionId,
+        @RequestHeader(value = "X-FAPI-Customer-IP-Address", required = false) String customerIpAddress,
+        @RequestHeader(value = "traceparent", required = false) String traceparent
+    ) {
+        String resolvedTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
+        LoanPaymentHistoryResponse history = loanOrchestrationService.getLoanPaymentHistory(
+            loanId,
+            authentication.getName(),
+            hasPrivilegedRole(authentication),
+            fapiInteractionId,
+            customerIpAddress,
+            resolvedTraceparent
+        );
+        return ResponseEntity.ok()
+            .headers(correlationHeaders(fapiInteractionId, resolvedTraceparent))
+            .body(history);
+    }
+
     @PostMapping(
         path = "/{loanId}/payments",
         consumes = MediaType.APPLICATION_JSON_VALUE,
@@ -203,6 +230,33 @@ public class LoanController {
         HttpHeaders headers = correlationHeaders(fapiInteractionId, resolvedTraceparent);
         headers.set("X-Idempotency-Key", idempotencyKey);
         return ResponseEntity.ok().headers(headers).body(response);
+    }
+
+    @GetMapping(
+        path = "/idempotency/{operation}/{idempotencyKey}",
+        produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'BORROWER', 'LOAN_OFFICER', 'UNDERWRITER', 'ADMIN')")
+    public ResponseEntity<IdempotencyStatusResponse> getIdempotencyStatus(
+        Authentication authentication,
+        @PathVariable("operation") @NotBlank String operation,
+        @PathVariable("idempotencyKey") @NotBlank String idempotencyKey,
+        @RequestHeader("X-FAPI-Interaction-ID") @NotBlank @Pattern(regexp = UUID_REGEX, message = UUID_MSG) String fapiInteractionId,
+        @RequestHeader(value = "traceparent", required = false) String traceparent
+    ) {
+        String normalizedOp = operation.trim().toLowerCase(Locale.ROOT);
+        String resolvedTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
+        HttpHeaders headers = correlationHeaders(fapiInteractionId, resolvedTraceparent);
+        IdempotencyStatusResponse body = loanOrchestrationService.lookupIdempotencyRecord(
+                normalizedOp,
+                authentication.getName(),
+                idempotencyKey
+            )
+            .map(summary -> IdempotencyStatusResponse.from(normalizedOp, summary))
+            .orElseThrow(() -> new LoanNotFoundException(
+                "Idempotency record not found for operation: " + normalizedOp
+            ));
+        return ResponseEntity.ok().headers(headers).body(body);
     }
 
     private static boolean hasPrivilegedRole(Authentication authentication) {

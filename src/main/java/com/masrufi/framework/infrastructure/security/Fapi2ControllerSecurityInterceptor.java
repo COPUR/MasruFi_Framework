@@ -227,11 +227,11 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
             || AnnotatedElementUtils.hasAnnotation(handlerMethod.getBeanType(), annotationType);
     }
 
-    static boolean isValidUuid(String value) {
+    public static boolean isValidUuid(String value) {
         return value != null && CANONICAL_UUID.matcher(value).matches();
     }
 
-    static String sanitizeForLog(String value) {
+    public static String sanitizeForLog(String value) {
         if (value == null || value.isBlank()) {
             return "none";
         }
@@ -274,6 +274,9 @@ public class Fapi2ControllerSecurityInterceptor implements HandlerInterceptor {
             (fapiId == null || fapiId.isBlank()) ? null : fapiId
         );
         response.setStatus(status.value());
+        if (isValidUuid(fapiId)) {
+            response.setHeader("X-FAPI-Interaction-ID", fapiId);
+        }
         if (status == HttpStatus.UNAUTHORIZED) {
             response.setHeader("WWW-Authenticate", "DPoP");
         }

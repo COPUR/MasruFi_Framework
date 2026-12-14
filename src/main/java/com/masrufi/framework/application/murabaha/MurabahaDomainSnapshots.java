@@ -2,6 +2,8 @@ package com.masrufi.framework.application.murabaha;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masrufi.framework.application.service.PaymentAllocation;
+import com.masrufi.framework.application.service.PaymentReceipt;
 import com.masrufi.framework.application.waterfall.LateFeeAssessment;
 import com.masrufi.framework.application.waterfall.PartialPaymentDisposition;
 import com.masrufi.framework.application.waterfall.RegulatoryComplianceReport;
@@ -284,6 +286,71 @@ public final class MurabahaDomainSnapshots {
         }
     }
 
+    public record PaymentAllocationSnapshot(
+        MoneySnapshot principalApplied,
+        MoneySnapshot voluntaryHiba,
+        MoneySnapshot remainingBalanceAfterPayment
+    ) {
+        public static PaymentAllocationSnapshot from(PaymentAllocation a) {
+            return new PaymentAllocationSnapshot(
+                MoneySnapshot.from(a.principalApplied()),
+                MoneySnapshot.from(a.voluntaryHiba()),
+                MoneySnapshot.from(a.remainingBalanceAfterPayment())
+            );
+        }
+
+        public PaymentAllocation toDomain() {
+            return new PaymentAllocation(
+                principalApplied.toDomain(),
+                voluntaryHiba.toDomain(),
+                remainingBalanceAfterPayment.toDomain()
+            );
+        }
+    }
+
+    public record PaymentReceiptSnapshot(
+        String paymentId,
+        String loanId,
+        String payerId,
+        MoneySnapshot amount,
+        PaymentAllocationSnapshot allocation,
+        String idempotencyKey,
+        String fapiInteractionId,
+        String paymentReference,
+        PaymentReceipt.PaymentStatus status,
+        Instant processedAt
+    ) {
+        public static PaymentReceiptSnapshot from(PaymentReceipt r) {
+            return new PaymentReceiptSnapshot(
+                r.paymentId(),
+                r.loanId(),
+                r.payerId(),
+                MoneySnapshot.from(r.amount()),
+                PaymentAllocationSnapshot.from(r.allocation()),
+                r.idempotencyKey(),
+                r.fapiInteractionId(),
+                r.paymentReference(),
+                r.status(),
+                r.processedAt()
+            );
+        }
+
+        public PaymentReceipt toDomain() {
+            return new PaymentReceipt(
+                paymentId,
+                loanId,
+                payerId,
+                amount.toDomain(),
+                allocation.toDomain(),
+                idempotencyKey,
+                fapiInteractionId,
+                paymentReference,
+                status,
+                processedAt
+            );
+        }
+    }
+
     public static String serializeDomainObject(Object value, ObjectMapper mapper) {
         try {
             if (value instanceof AgentMandate mandate) {
@@ -294,6 +361,9 @@ public final class MurabahaDomainSnapshots {
             }
             if (value instanceof WaterfallAllocationResult allocationResult) {
                 return mapper.writeValueAsString(WaterfallAllocationSnapshot.from(allocationResult));
+            }
+            if (value instanceof PaymentReceipt receipt) {
+                return mapper.writeValueAsString(PaymentReceiptSnapshot.from(receipt));
             }
             return mapper.writeValueAsString(value);
         } catch (JsonProcessingException ex) {
@@ -312,6 +382,9 @@ public final class MurabahaDomainSnapshots {
             }
             if (WaterfallAllocationResult.class.equals(targetType)) {
                 return (T) mapper.readValue(json, WaterfallAllocationSnapshot.class).toDomain();
+            }
+            if (PaymentReceipt.class.equals(targetType)) {
+                return (T) mapper.readValue(json, PaymentReceiptSnapshot.class).toDomain();
             }
             return mapper.readValue(json, targetType);
         } catch (JsonProcessingException ex) {

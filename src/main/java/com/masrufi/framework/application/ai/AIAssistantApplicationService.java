@@ -12,6 +12,7 @@ import com.masrufi.framework.api.ai.AiAssistantDtos.RiskAssessment;
 import com.masrufi.framework.api.ai.AiAssistantDtos.RiskFactor;
 import com.masrufi.framework.api.ai.AiAssistantDtos.SuggestedTerms;
 import com.masrufi.framework.application.audit.AuditService;
+import com.masrufi.framework.application.idempotency.IdempotencyProperties;
 import com.masrufi.framework.application.murabaha.IdempotencyRepositoryPort;
 import com.masrufi.framework.application.murabaha.IdempotencyStore;
 import com.masrufi.framework.application.murabaha.MurabahaJourneyService;
@@ -21,7 +22,6 @@ import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -68,14 +68,18 @@ public class AIAssistantApplicationService {
         OutboxPublishPort outboxPublisher,
         AuditService auditService,
         ObjectMapper objectMapper,
-        ObjectProvider<Clock> clockProvider
+        ObjectProvider<Clock> clockProvider,
+        ObjectProvider<IdempotencyProperties> idempotencyPropertiesProvider
     ) {
         this(
             idempotencyRepository,
             outboxPublisher,
             auditService,
             objectMapper,
-            clockProvider.getIfAvailable(Clock::systemUTC)
+            clockProvider.getIfAvailable(Clock::systemUTC),
+            idempotencyPropertiesProvider != null
+                ? idempotencyPropertiesProvider.getIfAvailable(IdempotencyProperties::new)
+                : new IdempotencyProperties()
         );
     }
 
@@ -90,7 +94,8 @@ public class AIAssistantApplicationService {
             outboxPublisher,
             AuditService.inMemoryBacked(outboxPublisher, objectMapper, clock),
             objectMapper,
-            clock
+            clock,
+            new IdempotencyProperties()
         );
     }
 
@@ -101,15 +106,38 @@ public class AIAssistantApplicationService {
         ObjectMapper objectMapper,
         Clock clock
     ) {
+        this(
+            idempotencyRepository,
+            outboxPublisher,
+            auditService,
+            objectMapper,
+            clock,
+            new IdempotencyProperties()
+        );
+    }
+
+    private AIAssistantApplicationService(
+        IdempotencyRepositoryPort idempotencyRepository,
+        OutboxPublishPort outboxPublisher,
+        AuditService auditService,
+        ObjectMapper objectMapper,
+        Clock clock,
+        IdempotencyProperties idempotencyProperties
+    ) {
         this.outboxPublisher = Objects.requireNonNull(outboxPublisher, "outboxPublisher must not be null");
         this.auditService = Objects.requireNonNull(auditService, "auditService must not be null");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        IdempotencyProperties props = Objects.requireNonNull(
+            idempotencyProperties,
+            "idempotencyProperties must not be null"
+        );
         this.idempotencyStore = new IdempotencyStore(
             this.clock,
-            Duration.ofHours(24),
+            props.getTtlDuration(),
             Objects.requireNonNull(idempotencyRepository, "idempotencyRepository must not be null"),
-            this.objectMapper
+            this.objectMapper,
+            props.getMaxInMemoryEntries()
         );
     }
 

@@ -1,5 +1,6 @@
 package com.masrufi.framework.application.service;
 
+import com.masrufi.framework.application.idempotency.IdempotencyProperties;
 import com.masrufi.framework.application.waterfall.WaterfallAccountMode;
 import com.masrufi.framework.domain.common.Money;
 import com.masrufi.framework.domain.qardhassan.QardHassanLoan;
@@ -24,7 +25,7 @@ import java.util.List;
 public class LoanService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LoanService.class);
-    private static final int MAX_HEADER_LENGTH = 128;
+    private static final int MAX_HEADER_LENGTH = IdempotencyProperties.DEFAULT_MAX_KEY_LENGTH;
 
     private final QardHassanLoanRepository loanRepository;
     private final Clock clock;

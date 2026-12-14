@@ -1,8 +1,14 @@
 package com.masrufi.framework.application.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masrufi.framework.application.idempotency.FinancialIdempotencyService;
+import com.masrufi.framework.application.idempotency.IdempotencyProperties;
+import com.masrufi.framework.application.murabaha.IdempotencyRepositoryPort;
 import com.masrufi.framework.domain.common.Money;
 import com.masrufi.framework.domain.qardhassan.QardHassanLoan;
 import com.masrufi.framework.infrastructure.persistence.QardHassanLoanRepository;
+import java.util.HashMap;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -256,5 +262,49 @@ class PaymentServiceTest {
         assertThrows(IllegalArgumentException.class, () -> new PaymentService(null, FIXED_CLOCK));
         assertThrows(IllegalArgumentException.class, () -> new PaymentService(loanService, null));
         assertNotNull(new PaymentService(loanService));
+    }
+
+    @Test
+    void shouldPersistAndReplayReceiptsAcrossServiceInstancesViaFinancialIdempotencyService() {
+        Map<String, IdempotencyRepositoryPort.DurableIdempotencyRecord> durableMap = new HashMap<>();
+        IdempotencyRepositoryPort durablePort = new IdempotencyRepositoryPort() {
+            @Override
+            public Optional<DurableIdempotencyRecord> findByScopeAndKeyForUpdate(String scope, String idempotencyKey) {
+                return Optional.ofNullable(durableMap.get(DurableIdempotencyRecord.buildRecordId(scope, idempotencyKey)));
+            }
+
+            @Override
+            public DurableIdempotencyRecord saveAndFlush(DurableIdempotencyRecord record) {
+                durableMap.put(record.recordId(), record);
+                return record;
+            }
+
+            @Override
+            public void deleteAndFlush(String recordId) {
+                durableMap.remove(recordId);
+            }
+        };
+        IdempotencyProperties props = new IdempotencyProperties();
+        props.setRequireDurableStore(true);
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        FinancialIdempotencyService idemService = new FinancialIdempotencyService(props, durablePort, mapper, FIXED_CLOCK);
+
+        PaymentService nodeA = new PaymentService(loanService, idemService, FIXED_CLOCK);
+        PaymentReceipt first = nodeA.processPayment(new ProcessPaymentCommand(
+                loan.loanId(), "borrower-1", new Money(new BigDecimal("0.60"), "ETH"), "durable-pay-1", FAPI_ID, "REF-A"
+        ), false);
+
+        // Fresh PaymentService node (empty local ConcurrentHashMap) replays deterministically from durable store
+        PaymentService nodeB = new PaymentService(loanService, idemService, FIXED_CLOCK);
+        PaymentReceipt replay = nodeB.processPayment(new ProcessPaymentCommand(
+                loan.loanId(), "borrower-1", new Money(new BigDecimal("0.60"), "ETH"), "durable-pay-1", FAPI_ID, "REF-A"
+        ), false);
+        assertEquals(first.paymentId(), replay.paymentId());
+        assertEquals(first.amount(), replay.amount());
+        assertEquals(first.allocation().remainingBalanceAfterPayment(), replay.allocation().remainingBalanceAfterPayment());
+
+        assertThrows(IdempotencyConflictException.class, () -> nodeB.processPayment(new ProcessPaymentCommand(
+                loan.loanId(), "borrower-1", new Money(new BigDecimal("0.90"), "ETH"), "durable-pay-1", FAPI_ID, "REF-B"
+        ), false));
     }
 }

@@ -2,6 +2,7 @@ package com.masrufi.framework.infrastructure.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masrufi.framework.application.audit.AuditService;
+import com.masrufi.framework.application.idempotency.IdempotencyProperties;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.Locale;
@@ -25,26 +26,45 @@ public class Fapi2IdempotencyHeaderInterceptor implements HandlerInterceptor {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(Fapi2IdempotencyHeaderInterceptor.class);
     private static final Set<String> MUTATING_METHODS = Set.of("POST", "PUT", "PATCH");
-    private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;
 
     private final ObjectMapper objectMapper;
     private final AuditService auditService;
+    private final int maxIdempotencyKeyLength;
 
     public Fapi2IdempotencyHeaderInterceptor(ObjectMapper objectMapper) {
-        this(objectMapper, (AuditService) null);
+        this(objectMapper, (AuditService) null, new IdempotencyProperties());
     }
 
     @Autowired
     public Fapi2IdempotencyHeaderInterceptor(
         ObjectMapper objectMapper,
-        ObjectProvider<AuditService> auditServiceProvider
+        ObjectProvider<AuditService> auditServiceProvider,
+        ObjectProvider<IdempotencyProperties> idempotencyPropertiesProvider
     ) {
-        this(objectMapper, auditServiceProvider != null ? auditServiceProvider.getIfAvailable() : null);
+        this(
+            objectMapper,
+            auditServiceProvider != null ? auditServiceProvider.getIfAvailable() : null,
+            idempotencyPropertiesProvider != null
+                ? idempotencyPropertiesProvider.getIfAvailable(IdempotencyProperties::new)
+                : new IdempotencyProperties()
+        );
     }
 
     public Fapi2IdempotencyHeaderInterceptor(ObjectMapper objectMapper, AuditService auditService) {
+        this(objectMapper, auditService, new IdempotencyProperties());
+    }
+
+    private Fapi2IdempotencyHeaderInterceptor(
+        ObjectMapper objectMapper,
+        AuditService auditService,
+        IdempotencyProperties idempotencyProperties
+    ) {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.auditService = auditService;
+        this.maxIdempotencyKeyLength = Objects.requireNonNull(
+            idempotencyProperties,
+            "idempotencyProperties must not be null"
+        ).getMaxKeyLength();
     }
 
     @Override
@@ -125,7 +145,7 @@ public class Fapi2IdempotencyHeaderInterceptor implements HandlerInterceptor {
             return false;
         }
 
-        if (effectiveKey.length() > MAX_IDEMPOTENCY_KEY_LENGTH
+        if (effectiveKey.length() > maxIdempotencyKeyLength
             || Fapi2ControllerSecurityInterceptor.containsIsoControl(effectiveKey)) {
             LOGGER.warn(
                 "Invalid idempotency header rejected path={} fapiInteractionId={}",
