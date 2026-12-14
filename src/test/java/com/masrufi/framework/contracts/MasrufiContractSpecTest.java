@@ -69,7 +69,22 @@ class MasrufiContractSpecTest {
         assertEquals("https://json-schema.org/draft/2020-12/schema", openApi.path("jsonSchemaDialect").asText());
         assertNotNull(openApi.path("paths").get("/api/v1/msf/murabaha/requests"));
         assertNotNull(openApi.path("paths").get("/api/v1/msf/murabaha/requests/{caseId}/sign"));
+        assertNotNull(openApi.path("paths").get("/api/v1/msf/agents/{agentId}/kill-switch/engage"));
+        assertNotNull(openApi.path("paths").get("/api/v1/msf/agents/{agentId}/kill-switch/release"));
+        assertNotNull(openApi.path("paths").get("/api/v1/msf/agents/{agentId}/kill-switch"));
         assertNotNull(openApi.path("components").path("schemas").get("ProblemDetails"));
+        JsonNode openApiSchemas = openApi.path("components").path("schemas");
+        for (String ksSchemaName : new String[] {
+            "AgentKillSwitchCommandRequest",
+            "AgentKillSwitchResponse"
+        }) {
+            JsonNode ksSchema = openApiSchemas.path(ksSchemaName);
+            assertFalse(ksSchema.isMissingNode(), "Missing OpenAPI schema " + ksSchemaName);
+            assertFalse(
+                ksSchema.path("additionalProperties").asBoolean(true),
+                ksSchemaName + " must set additionalProperties: false"
+            );
+        }
 
         JsonNode asyncApi = yamlMapper.readTree(Files.readString(asyncApiPath));
         assertEquals("3.0.0", asyncApi.path("asyncapi").asText());

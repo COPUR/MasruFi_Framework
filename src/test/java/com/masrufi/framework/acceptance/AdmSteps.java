@@ -8,9 +8,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.masrufi.framework.acceptance.ParameterTypes.MoneyAmount;
+import io.cucumber.java.After;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -36,16 +38,35 @@ public class AdmSteps {
     private static final Set<String> HTTP_METHODS = Set.of("GET", "POST", "PUT", "PATCH", "DELETE");
 
     private final RequestMappingHandlerMapping handlerMapping;
+    private final MsfScenarioState state;
     private final ObjectMapper yamlMapper = new ObjectMapper(new YAMLFactory());
+    private final Set<String> engagedAgents = new LinkedHashSet<>();
 
     private Set<String> documentedOperations = Set.of();
     private Set<String> exposedOperations = Set.of();
     private List<String> missingSchemaRefs = List.of();
 
     public AdmSteps(
-        @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping handlerMapping
+        @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping handlerMapping,
+        MsfScenarioState state
     ) {
         this.handlerMapping = Objects.requireNonNull(handlerMapping, "handlerMapping must not be null");
+        this.state = Objects.requireNonNull(state, "state must not be null");
+    }
+
+    @After(order = 20000)
+    public void releaseEngagedKillSwitches() {
+        for (String agentId : List.copyOf(engagedAgents)) {
+            HttpResponse<String> releaseResp = state.post(
+                "/api/v1/msf/agents/" + agentId + "/kill-switch/release",
+                "sharia-auditor-01",
+                "SHARIA_AUDITOR",
+                state.scopedKey("ks-rel-" + agentId),
+                "{\"reason\":\"Acceptance scenario cleanup\"}"
+            );
+            assertEquals(200, releaseResp.statusCode(), releaseResp.body());
+        }
+        engagedAgents.clear();
     }
 
     @When("repository {string} is verified against contract {string}")
@@ -167,7 +188,16 @@ public class AdmSteps {
 
     @Given("the kill switch for agent {string} is engaged")
     public void killSwitchForAgentIsEngaged(String agentRef) {
-        throw new TestAbortedException("Deferred under Wave 1 v0.1 ADM freeze");
+        HttpResponse<String> resp = state.post(
+            "/api/v1/msf/agents/" + agentRef + "/kill-switch/engage",
+            "sharia-auditor-01",
+            "SHARIA_AUDITOR",
+            state.scopedKey("ks-eng-" + agentRef),
+            "{\"reason\":\"ADM preliminary guardrail acceptance test\"}"
+        );
+        assertEquals(200, resp.statusCode(), resp.body());
+        assertTrue(state.getLastResponseJson().path("engaged").asBoolean(), resp.body());
+        engagedAgents.add(agentRef);
     }
 
     @Given("contract {string} of repository {string} at its last release is the compatibility baseline")

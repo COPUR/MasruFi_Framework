@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "1.0",
+  "budgetVersion": "2026.1",
+  "operation": "POST /api/v1/msf/murabaha/requests",
+  "description": "Layer 1 I/O budget for Murabaha financing request with per-agent kill-switch lookup (MSF-26)",
+  "profiles": {
+    "killSwitchDisengaged": {
+      "maxDbStatements": 12,
+      "maxKillSwitchLookupQueries": 1,
+      "maxFilesystemCalls": 0,
+      "maxOutboundNetworkCalls": 0,
+      "maxLatencyMs": 500
+    },
+    "killSwitchEngaged": {
+      "maxDbStatements": 4,
+      "maxKillSwitchLookupQueries": 1,
+      "maxFilesystemCalls": 0,
+      "maxOutboundNetworkCalls": 0,
+      "maxLatencyMs": 250
+    }
+  }
+}

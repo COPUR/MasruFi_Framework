@@ -27,6 +27,8 @@ tags:
     description: CloudEvents outbox inspection for evt.msf.murabaha.* events.
   - name: Contracts
     description: Portfolio catalog of the six MasruFi Islamic financing contract models and migration status.
+  - name: KillSwitch
+    description: Per-agent Murabaha emergency kill-switch guardrail controls (ROLE_SHARIA_AUDITOR / ROLE_ADMIN).
 security:
   - bearerAuth: []
     dpopProof: []
@@ -482,6 +484,114 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/msf/agents/{agentId}/kill-switch/engage:
+    post:
+      operationId: engageAgentKillSwitch
+      tags:
+        - KillSwitch
+      summary: Engage the per-agent Murabaha kill switch to block new financing requests
+      parameters:
+        - $ref: "#/components/parameters/AgentIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentKillSwitchCommandRequest"
+      responses:
+        "200":
+          description: Kill switch engaged for the specified agent.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentKillSwitchResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/msf/agents/{agentId}/kill-switch/release:
+    post:
+      operationId: releaseAgentKillSwitch
+      tags:
+        - KillSwitch
+      summary: Release the per-agent Murabaha kill switch to resume financing requests
+      parameters:
+        - $ref: "#/components/parameters/AgentIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentKillSwitchCommandRequest"
+      responses:
+        "200":
+          description: Kill switch released for the specified agent.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentKillSwitchResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/msf/agents/{agentId}/kill-switch:
+    get:
+      operationId: getAgentKillSwitch
+      tags:
+        - KillSwitch
+      summary: Inspect current per-agent Murabaha kill-switch status
+      parameters:
+        - $ref: "#/components/parameters/AgentIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Current per-agent kill-switch status.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentKillSwitchResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 components:
   securitySchemes:
     bearerAuth:
@@ -493,6 +603,12 @@ components:
       in: header
       name: DPoP
   parameters:
+    AgentIdPath:
+      name: agentId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/Identifier"
     MandateIdPath:
       name: mandateId
       in: path
@@ -577,6 +693,12 @@ components:
             $ref: "#/components/schemas/ProblemDetails"
     UnprocessableEntity:
       description: Fail-closed Sharia rule screening rejection.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    ServiceUnavailable:
+      description: Feature flag disabled or control-plane capability unavailable.
       content:
         application/problem+json:
           schema:
@@ -1199,3 +1321,46 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/IslamicContractSummary"
+    AgentKillSwitchCommandRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 512
+    AgentKillSwitchResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - agentId
+        - engaged
+        - reason
+        - updatedBy
+        - updatedAt
+      properties:
+        agentId:
+          $ref: "#/components/schemas/Identifier"
+        engaged:
+          type: boolean
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 512
+        updatedBy:
+          $ref: "#/components/schemas/Identifier"
+        updatedAt:
+          type: string
+          format: date-time
+        engagedAt:
+          type:
+            - string
+            - "null"
+          format: date-time
+        releasedAt:
+          type:
+            - string
+            - "null"
+          format: date-time

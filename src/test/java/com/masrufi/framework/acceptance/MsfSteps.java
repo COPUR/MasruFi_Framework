@@ -61,7 +61,9 @@ public class MsfSteps {
         }
         boolean hasAdmTag = tags.stream().anyMatch(t -> t.startsWith("@adm-"));
         boolean isActiveAdmG = tags.contains("@adm-g") && tags.contains("@mvp-v0.1");
-        if (hasAdmTag && !isActiveAdmG) {
+        boolean isActiveKillSwitch = tags.contains("@adm-prelim")
+            && scenario.getName().contains("An engaged kill switch stops the agent from starting murabaha cases");
+        if (hasAdmTag && !isActiveAdmG && !isActiveKillSwitch) {
             throw new TestAbortedException(
                 "Deferred ADM phase under Wave 1 v0.1 freeze (only @adm-g @mvp-v0.1 active)"
             );

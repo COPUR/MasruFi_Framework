@@ -1,6 +1,8 @@
 package com.masrufi.framework.api.murabaha;
 
 import com.masrufi.framework.application.service.IdempotencyConflictException;
+import com.masrufi.framework.domain.murabaha.journey.AgentKillSwitchEngagedException;
+import com.masrufi.framework.domain.murabaha.journey.KillSwitchFeatureDisabledException;
 import com.masrufi.framework.domain.murabaha.journey.MandateCapExceededException;
 import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseNotFoundException;
@@ -27,7 +29,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 /**
  * Translates domain, security, and validation exceptions into RFC 9457 Problem Details.
  */
-@RestControllerAdvice(assignableTypes = MurabahaJourneyController.class)
+@RestControllerAdvice(assignableTypes = {MurabahaJourneyController.class, AgentKillSwitchController.class})
 public class MurabahaExceptionHandler {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MurabahaExceptionHandler.class);
@@ -70,6 +72,34 @@ public class MurabahaExceptionHandler {
             HttpStatus.FORBIDDEN,
             "mandate_violation",
             "Mandate Policy Violation",
+            ex.getMessage(),
+            request
+        );
+    }
+
+    @ExceptionHandler(AgentKillSwitchEngagedException.class)
+    public ResponseEntity<MurabahaProblemDetails> handleAgentKillSwitchEngaged(
+        AgentKillSwitchEngagedException ex,
+        HttpServletRequest request
+    ) {
+        return build(
+            HttpStatus.FORBIDDEN,
+            "agent_kill_switch_engaged",
+            "Agent Kill Switch Engaged",
+            ex.getMessage(),
+            request
+        );
+    }
+
+    @ExceptionHandler(KillSwitchFeatureDisabledException.class)
+    public ResponseEntity<MurabahaProblemDetails> handleKillSwitchFeatureDisabled(
+        KillSwitchFeatureDisabledException ex,
+        HttpServletRequest request
+    ) {
+        return build(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "kill_switch_feature_disabled",
+            "Kill Switch Feature Disabled",
             ex.getMessage(),
             request
         );

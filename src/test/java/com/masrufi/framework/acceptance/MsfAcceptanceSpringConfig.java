@@ -28,6 +28,7 @@ public class MsfAcceptanceSpringConfig {
     static void registerTestcontainersProperties(DynamicPropertyRegistry registry) {
         MsfTestcontainersEnvironment.registerProperties(registry);
         MurabahaCaseBuilder.registerFapi2Properties(registry);
+        registry.add("masrufi.kill-switch.enabled", () -> "true");
     }
 
     @TestConfiguration

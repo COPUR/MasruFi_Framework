@@ -3,6 +3,7 @@ package com.masrufi.framework.application.murabaha;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masrufi.framework.application.idempotency.IdempotencyProperties;
+import com.masrufi.framework.domain.murabaha.journey.AgentKillSwitchEngagedException;
 import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
 import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseNotFoundException;
@@ -55,6 +56,7 @@ public class MurabahaJourneyService {
     private final Clock clock;
     private final IdempotencyStore idempotencyStore;
     private final MurabahaRepaymentLedgerPort repaymentLedger;
+    private final AgentKillSwitchService killSwitchService;
 
     @Autowired
     public MurabahaJourneyService(
@@ -66,7 +68,8 @@ public class MurabahaJourneyService {
         ObjectMapper objectMapper,
         ObjectProvider<Clock> clockProvider,
         ObjectProvider<MurabahaRepaymentLedgerPort> repaymentLedgerProvider,
-        ObjectProvider<IdempotencyProperties> idempotencyPropertiesProvider
+        ObjectProvider<IdempotencyProperties> idempotencyPropertiesProvider,
+        ObjectProvider<AgentKillSwitchService> killSwitchServiceProvider
     ) {
         this(
             ruleCatalog,
@@ -79,7 +82,8 @@ public class MurabahaJourneyService {
             repaymentLedgerProvider.getIfAvailable(),
             idempotencyPropertiesProvider != null
                 ? idempotencyPropertiesProvider.getIfAvailable(IdempotencyProperties::new)
-                : new IdempotencyProperties()
+                : new IdempotencyProperties(),
+            killSwitchServiceProvider != null ? killSwitchServiceProvider.getIfAvailable() : null
         );
     }
 
@@ -100,7 +104,8 @@ public class MurabahaJourneyService {
             objectMapper,
             Clock.systemUTC(),
             null,
-            new IdempotencyProperties()
+            new IdempotencyProperties(),
+            null
         );
     }
 
@@ -122,7 +127,8 @@ public class MurabahaJourneyService {
             objectMapper,
             clock,
             null,
-            new IdempotencyProperties()
+            new IdempotencyProperties(),
+            null
         );
     }
 
@@ -145,7 +151,33 @@ public class MurabahaJourneyService {
             objectMapper,
             clock,
             repaymentLedger,
-            new IdempotencyProperties()
+            new IdempotencyProperties(),
+            null
+        );
+    }
+
+    public MurabahaJourneyService(
+        ShariaBoardRuleCatalog ruleCatalog,
+        AgentMandateRepositoryPort mandateRepository,
+        MurabahaCaseRepositoryPort caseRepository,
+        OutboxPublishPort outboxPublisher,
+        IdempotencyRepositoryPort idempotencyRepository,
+        ObjectMapper objectMapper,
+        Clock clock,
+        MurabahaRepaymentLedgerPort repaymentLedger,
+        AgentKillSwitchService killSwitchService
+    ) {
+        this(
+            ruleCatalog,
+            mandateRepository,
+            caseRepository,
+            outboxPublisher,
+            idempotencyRepository,
+            objectMapper,
+            clock,
+            repaymentLedger,
+            new IdempotencyProperties(),
+            killSwitchService
         );
     }
 
@@ -158,7 +190,8 @@ public class MurabahaJourneyService {
         ObjectMapper objectMapper,
         Clock clock,
         MurabahaRepaymentLedgerPort repaymentLedger,
-        IdempotencyProperties idempotencyProperties
+        IdempotencyProperties idempotencyProperties,
+        AgentKillSwitchService killSwitchService
     ) {
         this.ruleCatalog = Objects.requireNonNull(ruleCatalog, "ruleCatalog must not be null");
         this.mandateRepository = Objects.requireNonNull(mandateRepository, "mandateRepository must not be null");
@@ -167,6 +200,7 @@ public class MurabahaJourneyService {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.repaymentLedger = repaymentLedger;
+        this.killSwitchService = killSwitchService;
         IdempotencyProperties props = Objects.requireNonNull(
             idempotencyProperties,
             "idempotencyProperties must not be null"
@@ -285,7 +319,7 @@ public class MurabahaJourneyService {
         });
     }
 
-    @Transactional(noRollbackFor = MandateViolationException.class)
+    @Transactional(noRollbackFor = {MandateViolationException.class, AgentKillSwitchEngagedException.class})
     public MurabahaFinancingCase requestFinancing(
         String idempotencyKey,
         String fapiInteractionId,
@@ -303,6 +337,15 @@ public class MurabahaJourneyService {
         String shariaRuleVersion
     ) {
         String validTraceparent = resolveTraceparent(traceparent);
+        if (killSwitchService != null && killSwitchService.isAgentBlocked(actorId)) {
+            emitAuditEvent(
+                "uncreated", mandateId, actorId, "AGENT", "KILL_SWITCH_CHECK",
+                "DENIED", shariaRuleVersion, fapiInteractionId, validTraceparent
+            );
+            throw new AgentKillSwitchEngagedException(
+                "Kill switch is engaged for agent: " + actorId
+            );
+        }
         String fp = IdempotencyStore.fingerprint(
             "request:" + actorId + "|" + mandateId + "|" + customerId + "|" + assetCategory + "|"
                 + assetDescription + "|" + supplierRef + "|" + costPriceMinor + "|"

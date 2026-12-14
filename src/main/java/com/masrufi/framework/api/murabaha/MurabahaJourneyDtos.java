@@ -1,6 +1,7 @@
 package com.masrufi.framework.api.murabaha;
 
 import com.masrufi.framework.application.murabaha.MurabahaOutboxEvent;
+import com.masrufi.framework.domain.murabaha.journey.AgentKillSwitch;
 import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseStatus;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaFinancingCase;
@@ -11,6 +12,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -287,4 +289,30 @@ public final class MurabahaJourneyDtos {
     public record OutboxSnapshotResponse(
         List<OutboxEventView> events
     ) {}
+
+    public record AgentKillSwitchCommandRequest(
+        @NotBlank @Size(max = 512) String reason
+    ) {}
+
+    public record AgentKillSwitchResponse(
+        String agentId,
+        boolean engaged,
+        String reason,
+        String updatedBy,
+        Instant updatedAt,
+        Instant engagedAt,
+        Instant releasedAt
+    ) {
+        public static AgentKillSwitchResponse from(AgentKillSwitch state) {
+            return new AgentKillSwitchResponse(
+                state.agentId(),
+                state.engaged(),
+                state.reason(),
+                state.updatedBy(),
+                state.updatedAt(),
+                state.engagedAt(),
+                state.releasedAt()
+            );
+        }
+    }
 }
