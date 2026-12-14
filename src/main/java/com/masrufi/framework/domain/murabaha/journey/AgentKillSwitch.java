@@ -1,7 +1,5 @@
 package com.masrufi.framework.domain.murabaha.journey;
 
-import com.fasterxml.jackson.annotation.JsonCreator;
-import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -47,16 +45,28 @@ public class AgentKillSwitch {
         return new AgentKillSwitch(agentId, false, "NONE", "system", Instant.EPOCH, null, null, 0L);
     }
 
-    @JsonCreator
+    public static AgentKillSwitch unengagedRelease(String agentId, String reason, String actorId, Instant now) {
+        return new AgentKillSwitch(
+            agentId,
+            false,
+            reason,
+            "system",
+            Instant.EPOCH,
+            requireNonBlank(actorId, "actorId"),
+            Objects.requireNonNull(now, "now must not be null"),
+            0L
+        );
+    }
+
     public static AgentKillSwitch rehydrate(
-        @JsonProperty("agentId") String agentId,
-        @JsonProperty("engaged") boolean engaged,
-        @JsonProperty("reason") String reason,
-        @JsonProperty("engagedBy") String engagedBy,
-        @JsonProperty("engagedAt") Instant engagedAt,
-        @JsonProperty("releasedBy") String releasedBy,
-        @JsonProperty("releasedAt") Instant releasedAt,
-        @JsonProperty("version") long version
+        String agentId,
+        boolean engaged,
+        String reason,
+        String engagedBy,
+        Instant engagedAt,
+        String releasedBy,
+        Instant releasedAt,
+        long version
     ) {
         return new AgentKillSwitch(agentId, engaged, reason, engagedBy, engagedAt, releasedBy, releasedAt, version);
     }

@@ -106,9 +106,30 @@ class AgentKillSwitchServiceTest {
     @Test
     void validatesConfigurationBoundsAndBlankAgentId() {
         assertThrows(IllegalArgumentException.class, () -> service.getStatus(" "));
+        assertThrows(IllegalArgumentException.class, () -> service.getStatus("a".repeat(65)));
         assertThrows(IllegalArgumentException.class, () -> properties.setIoBudget(null));
         assertThrows(IllegalArgumentException.class, () -> properties.getIoBudget().setMaxDbQueries(0));
         assertThrows(IllegalArgumentException.class, () -> properties.getIoBudget().setMaxLatencyMs(5L));
+    }
+
+    @Test
+    void releaseOnMissingRowDoesNotFabricateStoredEngageRowAndPropagatesAdminActorType() {
+        AgentKillSwitch unengaged = service.release(
+            "ks-rel-missing",
+            "33333333-3333-4333-8333-333333333333",
+            null,
+            "platform-admin-01",
+            "ADMIN",
+            "agent-never-engaged",
+            "Precautionary reset"
+        );
+        assertFalse(unengaged.isEngaged());
+        assertEquals("system", unengaged.getEngagedBy());
+        assertEquals(Instant.EPOCH, unengaged.getEngagedAt());
+        assertEquals("platform-admin-01", unengaged.getReleasedBy());
+        assertTrue(killSwitchRepo.findByAgentId("agent-never-engaged").isEmpty());
+        assertEquals(1, outbox.events.size());
+        assertTrue(outbox.events.get(0).payloadJson().contains("\"actorType\":\"ADMIN\""));
     }
 
     private static final class InMemoryKillSwitchRepo implements AgentKillSwitchRepositoryPort {

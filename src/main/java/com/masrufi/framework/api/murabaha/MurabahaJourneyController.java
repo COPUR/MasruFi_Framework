@@ -407,6 +407,7 @@ public class MurabahaJourneyController {
             fapiInteractionId,
             headers.getFirst("traceparent"),
             authentication.getName(),
+            resolveKillSwitchActorType(authentication),
             agentId,
             request.reason()
         );
@@ -435,6 +436,7 @@ public class MurabahaJourneyController {
             fapiInteractionId,
             headers.getFirst("traceparent"),
             authentication.getName(),
+            resolveKillSwitchActorType(authentication),
             agentId,
             request.reason()
         );
@@ -462,6 +464,15 @@ public class MurabahaJourneyController {
             throw new IllegalStateException("AgentKillSwitchService is not configured");
         }
         return killSwitchService;
+    }
+
+    private static String resolveKillSwitchActorType(Authentication authentication) {
+        if (isShariaAuditor(authentication)) {
+            return "SHARIA_AUDITOR";
+        }
+        boolean isAdmin = authentication.getAuthorities().stream()
+            .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+        return isAdmin ? "ADMIN" : "UNKNOWN";
     }
 
     private static boolean isShariaAuditor(Authentication authentication) {

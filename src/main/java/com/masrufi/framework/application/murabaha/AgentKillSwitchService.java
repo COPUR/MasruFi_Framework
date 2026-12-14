@@ -10,7 +10,9 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -23,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class AgentKillSwitchService {
 
     private static final String DEFAULT_RULE_VERSION = "SB-MUR-2026.1";
+    private static final Pattern AGENT_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9._:-]{1,64}$");
 
     private final AgentKillSwitchRepositoryPort repository;
     private final AgentKillSwitchProperties properties;
@@ -90,8 +93,23 @@ public class AgentKillSwitchService {
         String targetAgentId,
         String reason
     ) {
+        return engage(idempotencyKey, fapiInteractionId, traceparent, actorId, "SHARIA_AUDITOR", targetAgentId, reason);
+    }
+
+    @Transactional
+    public AgentKillSwitch engage(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String actorId,
+        String actorType,
+        String targetAgentId,
+        String reason
+    ) {
+        requireValidAgentId(targetAgentId);
+        String resolvedActorType = normalizeActorType(actorType);
         String validTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
-        String fp = IdempotencyStore.fingerprint("ks:engage:" + actorId + "|" + targetAgentId + "|" + reason);
+        String fp = IdempotencyStore.fingerprint("ks:engage:" + actorId + "|" + resolvedActorType + "|" + targetAgentId + "|" + reason);
         return idempotencyStore.executeScoped(
             "killswitch:engage:" + actorId,
             idempotencyKey,
@@ -106,7 +124,7 @@ public class AgentKillSwitchService {
                     })
                     .orElseGet(() -> AgentKillSwitch.engageNew(targetAgentId, reason, actorId, now));
                 AgentKillSwitch saved = repository.save(ks);
-                emitAudit(targetAgentId, actorId, "KILL_SWITCH_ENGAGED", "DENIED", fapiInteractionId, validTraceparent, now);
+                emitAudit(targetAgentId, actorId, resolvedActorType, "KILL_SWITCH_ENGAGED", "DENIED", fapiInteractionId, validTraceparent, now);
                 return saved;
             }
         );
@@ -121,8 +139,23 @@ public class AgentKillSwitchService {
         String targetAgentId,
         String reason
     ) {
+        return release(idempotencyKey, fapiInteractionId, traceparent, actorId, "SHARIA_AUDITOR", targetAgentId, reason);
+    }
+
+    @Transactional
+    public AgentKillSwitch release(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String actorId,
+        String actorType,
+        String targetAgentId,
+        String reason
+    ) {
+        requireValidAgentId(targetAgentId);
+        String resolvedActorType = normalizeActorType(actorType);
         String validTraceparent = MurabahaJourneyService.resolveTraceparent(traceparent);
-        String fp = IdempotencyStore.fingerprint("ks:release:" + actorId + "|" + targetAgentId + "|" + reason);
+        String fp = IdempotencyStore.fingerprint("ks:release:" + actorId + "|" + resolvedActorType + "|" + targetAgentId + "|" + reason);
         return idempotencyStore.executeScoped(
             "killswitch:release:" + actorId,
             idempotencyKey,
@@ -130,23 +163,37 @@ public class AgentKillSwitchService {
             AgentKillSwitch.class,
             () -> {
                 Instant now = clock.instant();
-                AgentKillSwitch ks = repository.findByAgentIdForUpdate(targetAgentId)
-                    .orElseGet(() -> AgentKillSwitch.engageNew(targetAgentId, reason, actorId, now));
-                ks.release(reason, actorId, now);
-                AgentKillSwitch saved = repository.save(ks);
-                emitAudit(targetAgentId, actorId, "KILL_SWITCH_RELEASED", "ALLOWED", fapiInteractionId, validTraceparent, now);
-                return saved;
+                Optional<AgentKillSwitch> existingOpt = repository.findByAgentIdForUpdate(targetAgentId);
+                AgentKillSwitch result;
+                if (existingOpt.isPresent()) {
+                    AgentKillSwitch existing = existingOpt.get();
+                    existing.release(reason, actorId, now);
+                    result = repository.save(existing);
+                } else {
+                    // Never engaged in persistence; return clean unengaged release without fabricating an engage row.
+                    result = AgentKillSwitch.unengagedRelease(targetAgentId, reason, actorId, now);
+                }
+                emitAudit(targetAgentId, actorId, resolvedActorType, "KILL_SWITCH_RELEASED", "ALLOWED", fapiInteractionId, validTraceparent, now);
+                return result;
             }
         );
     }
 
     @Transactional(readOnly = true)
     public AgentKillSwitch getStatus(String targetAgentId) {
-        if (targetAgentId == null || targetAgentId.isBlank()) {
-            throw new IllegalArgumentException("agentId must not be blank");
-        }
+        requireValidAgentId(targetAgentId);
         return repository.findByAgentId(targetAgentId)
             .orElseGet(() -> AgentKillSwitch.disengagedSnapshot(targetAgentId));
+    }
+
+    private static void requireValidAgentId(String agentId) {
+        if (agentId == null || agentId.isBlank() || !AGENT_ID_PATTERN.matcher(agentId).matches()) {
+            throw new IllegalArgumentException("agentId must match ^[a-zA-Z0-9._:-]{1,64}$");
+        }
+    }
+
+    private static String normalizeActorType(String actorType) {
+        return (actorType == null || actorType.isBlank()) ? "SHARIA_AUDITOR" : actorType.trim();
     }
 
     @Transactional(readOnly = true)
@@ -162,6 +209,7 @@ public class AgentKillSwitchService {
     private void emitAudit(
         String targetAgentId,
         String actorId,
+        String actorType,
         String stage,
         String outcome,
         String fapiInteractionId,
@@ -172,7 +220,7 @@ public class AgentKillSwitchService {
         payload.put("caseId", "agent-kill-switch");
         payload.put("mandateId", targetAgentId);
         payload.put("actorId", actorId);
-        payload.put("actorType", "SHARIA_AUDITOR");
+        payload.put("actorType", actorType);
         payload.put("decisionStage", stage);
         payload.put("outcome", outcome);
         payload.put("shariaRuleVersion", DEFAULT_RULE_VERSION);

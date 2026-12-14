@@ -29,6 +29,8 @@ tags:
     description: Portfolio catalog of the six MasruFi Islamic financing contract models and migration status.
   - name: Operations
     description: Service liveness and readiness operational probes.
+  - name: Guardrails
+    description: Per-agent Murabaha kill-switch controls and human/auditor override guardrails.
 security:
   - bearerAuth: []
     dpopProof: []
@@ -538,6 +540,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/v1/msf/agents/{agentId}/kill-switch/release:
     post:
       operationId: releaseAgentKillSwitch
@@ -572,6 +576,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/v1/msf/agents/{agentId}/kill-switch:
     get:
       operationId: getAgentKillSwitchStatus
@@ -593,6 +599,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AgentKillSwitchResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":

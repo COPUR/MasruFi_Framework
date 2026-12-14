@@ -167,8 +167,8 @@ class AgentKillSwitchIntegrationTest {
                 client,
                 "GET",
                 "/api/v1/msf/murabaha/outbox",
-                agentToken,
-                AGENT_DPOP_KEY,
+                auditorToken,
+                AUDITOR_DPOP_KEY,
                 null,
                 null
             );
@@ -215,6 +215,154 @@ class AgentKillSwitchIntegrationTest {
                 "Latency " + elapsedMs + "ms exceeded budget "
                     + killSwitchProperties.getIoBudget().getMaxLatencyMs() + "ms"
             );
+        }
+    }
+
+    @Test
+    void adminEngagesReleasesReEngagesAndEnforcesConflictAndAgentIdValidation() throws Exception {
+        String agentId = "agent-adm-" + UUID.randomUUID().toString().substring(0, 8);
+        String agentToken = buildSignedJwt(agentId, List.of("MSF_AGENT"), AGENT_DPOP_KEY);
+        String adminToken = buildSignedJwt("platform-admin-ks", List.of("ADMIN"), AUDITOR_DPOP_KEY);
+        String auditorToken = buildSignedJwt("sharia-auditor-ks", List.of("SHARIA_AUDITOR"), AUDITOR_DPOP_KEY);
+
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            // 1. Oversized agentId fails validation with 400 Bad Request
+            String longId = "a".repeat(65);
+            HttpResponse<String> invalidIdResp = sendDpop(
+                client,
+                "GET",
+                "/api/v1/msf/agents/" + longId + "/kill-switch",
+                adminToken,
+                AUDITOR_DPOP_KEY,
+                null,
+                null
+            );
+            assertEquals(400, invalidIdResp.statusCode(), invalidIdResp.body());
+
+            // 2. Active mandate for agent
+            String mandateBody = """
+                {
+                  "agentId": "%s",
+                  "customerId": "cust-ks-adm",
+                  "scopes": ["msf:murabaha:request"],
+                  "maxFinancingMinor": 20000000,
+                  "dailyAggregateCapMinor": 50000000,
+                  "currency": "AED",
+                  "allowedAssetCategories": ["car"],
+                  "expiresAt": "%s"
+                }
+                """.formatted(agentId, Instant.now().plusSeconds(3600).toString());
+            HttpResponse<String> mndResp = sendDpop(client, "POST", "/api/v1/msf/mandates", agentToken, AGENT_DPOP_KEY, "mnd-" + agentId, mandateBody);
+            assertEquals(201, mndResp.statusCode(), mndResp.body());
+            String mandateId = jsonMapper.readTree(mndResp.body()).path("mandateId").asText();
+
+            // 3. ADMIN engages kill switch and idempotency conflict (different reason, same key) returns 409
+            String idemEngageKey = "ks-adm-eng-" + agentId;
+            HttpResponse<String> engageResp = sendDpop(
+                client,
+                "POST",
+                "/api/v1/msf/agents/" + agentId + "/kill-switch/engage",
+                adminToken,
+                AUDITOR_DPOP_KEY,
+                idemEngageKey,
+                "{\"reason\":\"Initial ADMIN halt\"}"
+            );
+            assertEquals(200, engageResp.statusCode(), engageResp.body());
+            assertTrue(jsonMapper.readTree(engageResp.body()).path("engaged").asBoolean());
+
+            HttpResponse<String> engageConflict = sendDpop(
+                client,
+                "POST",
+                "/api/v1/msf/agents/" + agentId + "/kill-switch/engage",
+                adminToken,
+                AUDITOR_DPOP_KEY,
+                idemEngageKey,
+                "{\"reason\":\"Conflicting reason\"}"
+            );
+            assertEquals(409, engageConflict.statusCode(), engageConflict.body());
+
+            // 4. ADMIN releases, then re-engages -> re-engaged switch blocks POST /requests with 403
+            String idemReleaseKey = "ks-adm-rel-" + agentId;
+            HttpResponse<String> releaseResp = sendDpop(
+                client,
+                "POST",
+                "/api/v1/msf/agents/" + agentId + "/kill-switch/release",
+                adminToken,
+                AUDITOR_DPOP_KEY,
+                idemReleaseKey,
+                "{\"reason\":\"Cleared by ADMIN\"}"
+            );
+            assertEquals(200, releaseResp.statusCode(), releaseResp.body());
+            assertFalse(jsonMapper.readTree(releaseResp.body()).path("engaged").asBoolean());
+
+            HttpResponse<String> releaseConflict = sendDpop(
+                client,
+                "POST",
+                "/api/v1/msf/agents/" + agentId + "/kill-switch/release",
+                adminToken,
+                AUDITOR_DPOP_KEY,
+                idemReleaseKey,
+                "{\"reason\":\"Conflicting release reason\"}"
+            );
+            assertEquals(409, releaseConflict.statusCode(), releaseConflict.body());
+
+            HttpResponse<String> reEngageResp = sendDpop(
+                client,
+                "POST",
+                "/api/v1/msf/agents/" + agentId + "/kill-switch/engage",
+                adminToken,
+                AUDITOR_DPOP_KEY,
+                "ks-adm-reeng-" + agentId,
+                "{\"reason\":\"Second ADMIN halt\"}"
+            );
+            assertEquals(200, reEngageResp.statusCode(), reEngageResp.body());
+            assertTrue(jsonMapper.readTree(reEngageResp.body()).path("engaged").asBoolean());
+
+            String murabahaBody = """
+                {
+                  "mandateId": "%s",
+                  "customerId": "cust-ks-adm",
+                  "assetCategory": "car",
+                  "assetDescription": "EV sedan",
+                  "supplierRef": "sup-1",
+                  "costPriceMinor": 10000000,
+                  "proposedMarkupMinor": 800000,
+                  "currency": "AED",
+                  "installmentCount": 12,
+                  "shariaRuleVersion": "SB-MUR-2026.1"
+                }
+                """.formatted(mandateId);
+            HttpResponse<String> reBlocked = sendDpop(
+                client,
+                "POST",
+                "/api/v1/msf/murabaha/requests",
+                agentToken,
+                AGENT_DPOP_KEY,
+                "req-reblocked-" + agentId,
+                murabahaBody
+            );
+            assertEquals(403, reBlocked.statusCode(), reBlocked.body());
+
+            // 5. Audit event carries actorType=ADMIN rather than hardcoded SHARIA_AUDITOR
+            HttpResponse<String> outboxResp = sendDpop(
+                client,
+                "GET",
+                "/api/v1/msf/murabaha/outbox",
+                auditorToken,
+                AUDITOR_DPOP_KEY,
+                null,
+                null
+            );
+            assertEquals(200, outboxResp.statusCode());
+            boolean sawAdminAudit = false;
+            for (JsonNode ev : jsonMapper.readTree(outboxResp.body()).path("events")) {
+                if (agentId.equals(ev.path("mandateId").asText())
+                    && "evt.msf.murabaha.audit.v1".equals(ev.path("ceType").asText())
+                    && ev.path("payloadJson").asText().contains("\"actorType\":\"ADMIN\"")) {
+                    sawAdminAudit = true;
+                }
+            }
+            assertTrue(sawAdminAudit, "Expected audit event with actorType=ADMIN");
         }
     }
 
