@@ -1,6 +1,7 @@
 package com.masrufi.framework.api.murabaha;
 
 import com.masrufi.framework.application.service.IdempotencyConflictException;
+import com.masrufi.framework.domain.murabaha.journey.AgentKillSwitchEngagedException;
 import com.masrufi.framework.domain.murabaha.journey.MandateCapExceededException;
 import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseNotFoundException;
@@ -56,6 +57,20 @@ public class MurabahaExceptionHandler {
             HttpStatus.UNPROCESSABLE_ENTITY,
             "mandate_cap_exceeded",
             "Mandate Cap Exceeded",
+            ex.getMessage(),
+            request
+        );
+    }
+
+    @ExceptionHandler(AgentKillSwitchEngagedException.class)
+    public ResponseEntity<MurabahaProblemDetails> handleKillSwitchEngaged(
+        AgentKillSwitchEngagedException ex,
+        HttpServletRequest request
+    ) {
+        return build(
+            HttpStatus.FORBIDDEN,
+            "agent_kill_switch_engaged",
+            "Agent Kill Switch Engaged",
             ex.getMessage(),
             request
         );

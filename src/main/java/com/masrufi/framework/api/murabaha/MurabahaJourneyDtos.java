@@ -1,6 +1,8 @@
 package com.masrufi.framework.api.murabaha;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.masrufi.framework.application.murabaha.MurabahaOutboxEvent;
+import com.masrufi.framework.domain.murabaha.journey.AgentKillSwitch;
 import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseStatus;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaFinancingCase;
@@ -8,6 +10,7 @@ import com.masrufi.framework.domain.murabaha.journey.MurabahaInstallment;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -287,4 +290,31 @@ public final class MurabahaJourneyDtos {
     public record OutboxSnapshotResponse(
         List<OutboxEventView> events
     ) {}
+
+    public record KillSwitchReasonRequest(
+        @NotBlank @Size(max = 500) String reason
+    ) {}
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record AgentKillSwitchResponse(
+        String agentId,
+        boolean engaged,
+        String reason,
+        String engagedBy,
+        Instant engagedAt,
+        String releasedBy,
+        Instant releasedAt
+    ) {
+        public static AgentKillSwitchResponse from(AgentKillSwitch killSwitch) {
+            return new AgentKillSwitchResponse(
+                killSwitch.getAgentId(),
+                killSwitch.isEngaged(),
+                killSwitch.getReason(),
+                killSwitch.getEngagedBy(),
+                killSwitch.getEngagedAt(),
+                killSwitch.getReleasedBy(),
+                killSwitch.getReleasedAt()
+            );
+        }
+    }
 }

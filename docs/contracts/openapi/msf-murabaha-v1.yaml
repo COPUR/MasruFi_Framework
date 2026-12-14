@@ -482,6 +482,99 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/msf/agents/{agentId}/kill-switch/engage:
+    post:
+      operationId: engageAgentKillSwitch
+      tags:
+        - Guardrails
+      summary: Engage the per-agent Murabaha kill switch (SHARIA_AUDITOR or ADMIN only)
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/Identifier"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KillSwitchReasonRequest"
+      responses:
+        "200":
+          description: Kill switch engaged for the target agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentKillSwitchResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/msf/agents/{agentId}/kill-switch/release:
+    post:
+      operationId: releaseAgentKillSwitch
+      tags:
+        - Guardrails
+      summary: Release the per-agent Murabaha kill switch (SHARIA_AUDITOR or ADMIN only)
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/Identifier"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KillSwitchReasonRequest"
+      responses:
+        "200":
+          description: Kill switch released for the target agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentKillSwitchResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/msf/agents/{agentId}/kill-switch:
+    get:
+      operationId: getAgentKillSwitchStatus
+      tags:
+        - Guardrails
+      summary: Retrieve current per-agent kill-switch guardrail state
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/Identifier"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Current kill-switch state for the agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentKillSwitchResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 components:
   securitySchemes:
     bearerAuth:
@@ -1199,3 +1292,41 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/IslamicContractSummary"
+    KillSwitchReasonRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+    AgentKillSwitchResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - agentId
+        - engaged
+        - reason
+        - engagedBy
+        - engagedAt
+      properties:
+        agentId:
+          $ref: "#/components/schemas/Identifier"
+        engaged:
+          type: boolean
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+        engagedBy:
+          $ref: "#/components/schemas/Identifier"
+        engagedAt:
+          type: string
+          format: date-time
+        releasedBy:
+          $ref: "#/components/schemas/Identifier"
+        releasedAt:
+          type: string
+          format: date-time

@@ -1,6 +1,8 @@
 package com.masrufi.framework.api.murabaha;
 
+import com.masrufi.framework.application.murabaha.AgentKillSwitchService;
 import com.masrufi.framework.application.murabaha.MurabahaJourneyService;
+import com.masrufi.framework.domain.murabaha.journey.AgentKillSwitch;
 import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaFinancingCase;
 import com.masrufi.framework.infrastructure.security.DPoPSecured;
@@ -8,6 +10,8 @@ import com.masrufi.framework.infrastructure.security.FAPISecured;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Objects;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -33,9 +37,19 @@ import org.springframework.web.bind.annotation.RestController;
 public class MurabahaJourneyController {
 
     private final MurabahaJourneyService journeyService;
+    private final AgentKillSwitchService killSwitchService;
 
     public MurabahaJourneyController(MurabahaJourneyService journeyService) {
+        this(journeyService, null);
+    }
+
+    @Autowired
+    public MurabahaJourneyController(
+        MurabahaJourneyService journeyService,
+        ObjectProvider<AgentKillSwitchService> killSwitchServiceProvider
+    ) {
         this.journeyService = Objects.requireNonNull(journeyService, "journeyService must not be null");
+        this.killSwitchService = killSwitchServiceProvider != null ? killSwitchServiceProvider.getIfAvailable() : null;
     }
 
     @PostMapping(
@@ -371,6 +385,83 @@ public class MurabahaJourneyController {
         return ResponseEntity.ok()
             .headers(headers)
             .body(new MurabahaJourneyDtos.OutboxSnapshotResponse(events));
+    }
+
+    @PostMapping(
+        path = "/agents/{agentId}/kill-switch/engage",
+        consumes = MediaType.APPLICATION_JSON_VALUE,
+        produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    @PreAuthorize("hasAnyRole('SHARIA_AUDITOR', 'ADMIN')")
+    public ResponseEntity<MurabahaJourneyDtos.AgentKillSwitchResponse> engageKillSwitch(
+        Authentication authentication,
+        @PathVariable("agentId") String agentId,
+        @RequestHeader("X-FAPI-Interaction-ID") String fapiInteractionId,
+        @RequestHeader("Idempotency-Key") String idempotencyKey,
+        @RequestHeader(value = "traceparent", required = false) String traceparent,
+        @Valid @RequestBody MurabahaJourneyDtos.KillSwitchReasonRequest request
+    ) {
+        HttpHeaders headers = correlationHeaders(fapiInteractionId, traceparent);
+        AgentKillSwitch result = requireKillSwitchService().engage(
+            idempotencyKey,
+            fapiInteractionId,
+            headers.getFirst("traceparent"),
+            authentication.getName(),
+            agentId,
+            request.reason()
+        );
+        return ResponseEntity.ok()
+            .headers(headers)
+            .body(MurabahaJourneyDtos.AgentKillSwitchResponse.from(result));
+    }
+
+    @PostMapping(
+        path = "/agents/{agentId}/kill-switch/release",
+        consumes = MediaType.APPLICATION_JSON_VALUE,
+        produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    @PreAuthorize("hasAnyRole('SHARIA_AUDITOR', 'ADMIN')")
+    public ResponseEntity<MurabahaJourneyDtos.AgentKillSwitchResponse> releaseKillSwitch(
+        Authentication authentication,
+        @PathVariable("agentId") String agentId,
+        @RequestHeader("X-FAPI-Interaction-ID") String fapiInteractionId,
+        @RequestHeader("Idempotency-Key") String idempotencyKey,
+        @RequestHeader(value = "traceparent", required = false) String traceparent,
+        @Valid @RequestBody MurabahaJourneyDtos.KillSwitchReasonRequest request
+    ) {
+        HttpHeaders headers = correlationHeaders(fapiInteractionId, traceparent);
+        AgentKillSwitch result = requireKillSwitchService().release(
+            idempotencyKey,
+            fapiInteractionId,
+            headers.getFirst("traceparent"),
+            authentication.getName(),
+            agentId,
+            request.reason()
+        );
+        return ResponseEntity.ok()
+            .headers(headers)
+            .body(MurabahaJourneyDtos.AgentKillSwitchResponse.from(result));
+    }
+
+    @GetMapping(path = "/agents/{agentId}/kill-switch", produces = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAnyRole('SHARIA_AUDITOR', 'ADMIN', 'MSF_AGENT')")
+    public ResponseEntity<MurabahaJourneyDtos.AgentKillSwitchResponse> getKillSwitchStatus(
+        @PathVariable("agentId") String agentId,
+        @RequestHeader("X-FAPI-Interaction-ID") String fapiInteractionId,
+        @RequestHeader(value = "traceparent", required = false) String traceparent
+    ) {
+        HttpHeaders headers = correlationHeaders(fapiInteractionId, traceparent);
+        AgentKillSwitch result = requireKillSwitchService().getStatus(agentId);
+        return ResponseEntity.ok()
+            .headers(headers)
+            .body(MurabahaJourneyDtos.AgentKillSwitchResponse.from(result));
+    }
+
+    private AgentKillSwitchService requireKillSwitchService() {
+        if (killSwitchService == null) {
+            throw new IllegalStateException("AgentKillSwitchService is not configured");
+        }
+        return killSwitchService;
     }
 
     private static boolean isShariaAuditor(Authentication authentication) {
