@@ -709,8 +709,8 @@ kubectl describe networkpolicy <policy-name> -n banking-system
 - [CI/CD Pipeline Validation Report](CI_CD_VALIDATION_REPORT.md)
 - [Security Transformation Guide](SECURITY_TRANSFORMATION_GUIDE.md)
 - [Docker Architecture Documentation](DOCKER_ARCHITECTURE.md)
-- [Kubernetes Deployment Guide](../deployment/KUBERNETES_DEPLOYMENT_GUIDE.md)
-- [Istio Service Mesh Configuration](../k8s/istio/README.md)
+- [Kubernetes Deployment Guide](DEPLOYMENT_GUIDE_COMPREHENSIVE.md)
+- [Istio Service Mesh Configuration](ISTIO_SECURITY_POLICIES.md)
 
 ---
 

@@ -263,7 +263,7 @@ docs/
 - [Docker Architecture (Updated)](DOCKER_ARCHITECTURE.md)
 - [Architecture Catalogue](architecture/overview/ARCHITECTURE_CATALOGUE.md)
 - [Security Architecture](security-architecture/README.md)
-- [Deployment Guide](deployment/DEPLOYMENT_GUIDE.md)
+- [Deployment Guide](DEPLOYMENT_GUIDE.md)
 
 ### **Automation Scripts**
 - `scripts/ci-cd-validation.sh` - CI/CD pipeline validation

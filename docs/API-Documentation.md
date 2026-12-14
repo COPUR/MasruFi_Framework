@@ -1344,4 +1344,4 @@ If migration issues occur:
 - **Configuration**: `application-fapi2-dpop.yml` for reference
 - **Documentation**: This API documentation for complete reference
 
-For additional technical details, refer to the [FAPI 2.0 Migration Guide](FAPI-2.0-Migration-Guide.md) and [DPoP Implementation Guide](DPoP-Implementation-Guide.md).
+For additional technical details, refer to the [FAPI 2.0 Migration Guide](security/FAPI2_DPOP_IMPLEMENTATION_COMPLETE.md) and [DPoP Implementation Guide](security/FAPI2_DPOP_VALIDATION_SUMMARY.md).

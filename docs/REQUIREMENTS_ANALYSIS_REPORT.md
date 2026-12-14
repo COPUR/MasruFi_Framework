@@ -352,7 +352,7 @@ class LoanApplicationServiceTest {
 1. **[README.md](../README.md)** - Project overview and quick start
 2. **[API Documentation](../docs/API-Documentation.md)** - Complete API reference
 3. **[Development Guide](../docs/guides/README-DEV.md)** - Local development setup
-4. **[Deployment Guide](../docs/deployment/DEPLOYMENT_GUIDE.md)** - Production deployment
+4. **[Deployment Guide](DEPLOYMENT_GUIDE.md)** - Production deployment
 5. **[Testing Guide](../docs/enterprise-governance/quality-assurance/TESTING.md)** - Testing strategies
 
 ### **✅ Build and Run Instructions** ✅ **DETAILED**

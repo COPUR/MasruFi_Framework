@@ -5,25 +5,25 @@ Welcome to the comprehensive documentation for the Enterprise Loan Management Sy
 ## Documentation Structure
 
 ### Architecture Documentation
-- [Domain-Driven Design ADR](architecture/adr/ADR-001-domain-driven-design.md)
-- [Hexagonal Architecture ADR](architecture/adr/ADR-002-hexagonal-architecture.md)
-- [SAGA Pattern ADR](architecture/adr/ADR-003-saga-pattern.md)
+- [Domain-Driven Design ADR](../../architecture/adr/ADR-001-domain-driven-design.md)
+- [Hexagonal Architecture ADR](../../architecture/adr/ADR-002-hexagonal-architecture.md)
+- [SAGA Pattern ADR](../../architecture/adr/ADR-003-saga-pattern.md)
 
 ### Architecture Diagrams
-- [Domain Model Diagram](architecture/diagrams/domain-model.puml)
-- [Hexagonal Architecture Diagram](architecture/diagrams/hexagonal-architecture.puml)
-- [Bounded Contexts Diagram](architecture/diagrams/bounded-contexts.puml)
-- [Entity-Relationship Diagram](architecture/diagrams/er-diagram.puml)
-- [Component Diagram](architecture/diagrams/component-diagram.puml)
-- [Loan Creation Sequence Diagram](architecture/diagrams/loan-creation-sequence.puml)
-- [Payment Processing Sequence Diagram](architecture/diagrams/payment-processing-sequence.puml)
+- [Domain Model Diagram](../../business-architecture/domain-models/domain-model.puml)
+- [Hexagonal Architecture Diagram](../../architecture/hexagonal-architecture.puml)
+- [Bounded Contexts Diagram](../../business-architecture/domain-models/bounded-contexts.puml)
+- [Entity-Relationship Diagram](../../data-architecture/data-models/er-diagram.puml)
+- [Component Diagram](../../architecture/component-diagram.puml)
+- [Loan Creation Sequence Diagram](../../application-architecture/sequence-diagrams/loan-creation-sequence.puml)
+- [Payment Processing Sequence Diagram](../../application-architecture/sequence-diagrams/payment-processing-sequence.puml)
 
 ### API Documentation
-- [OpenAPI Specification](api/openapi.yml)
+- [OpenAPI Specification](../../api/openapi.yml)
 
 ### Deployment Documentation
-- [Local Development Setup](deployment/local-development.md)
-- [Kubernetes Deployment](deployment/kubernetes/)
+- [Local Development Setup](../../deployment/local-development.md)
+- [Kubernetes Deployment](../../deployment/kubernetes/)
 
 ## System Overview
 
@@ -69,7 +69,7 @@ This directory contains comprehensive documentation for enterprise governance, s
 
 #### Loan Creation Sequence
 - **Location**: [application-architecture/sequence-diagrams/loan-creation-sequence.puml](../../application-architecture/sequence-diagrams/loan-creation-sequence.puml)
-- **Generated Diagram**: [Loan Creation Sequence.svg](generated-diagrams/Loan%20Creation%20Sequence_v1.0.0.svg)
+- **Generated Diagram**: [Loan Creation Sequence.svg](../../application-architecture/sequence-diagrams/generated-diagrams/Loan%20Creation%20Sequence_v1.0.0.svg)
 - **Business Process**: Complete loan origination with credit validation and SAGA coordination
 - **Key Participants**: Bank Employee, LoanController, LoanApplicationService, CustomerService, EventPublisher
 - **Business Rules Enforced**:
@@ -80,7 +80,7 @@ This directory contains comprehensive documentation for enterprise governance, s
 
 #### Payment Processing Sequence
 - **Location**: [application-architecture/sequence-diagrams/payment-processing-sequence.puml](../../application-architecture/sequence-diagrams/payment-processing-sequence.puml)
-- **Generated Diagram**: [Payment Processing Sequence.svg](generated-diagrams/Payment%20Processing%20Sequence_v1.0.0.svg)
+- **Generated Diagram**: [Payment Processing Sequence.svg](../../application-architecture/sequence-diagrams/generated-diagrams/Payment%20Processing%20Sequence_v1.0.0.svg)
 - **Business Process**: End-to-end payment processing with intelligent calculation
 - **Key Features**:
   - No partial payments (full installment amounts only)

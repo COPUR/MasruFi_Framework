@@ -395,8 +395,8 @@ All criteria have been **PASSED** for production deployment:
 - [Repository Transformation Guide](REPOSITORY_TRANSFORMATION_GUIDE.md)
 - [Security Transformation Guide](SECURITY_TRANSFORMATION_GUIDE.md)
 - [Docker Architecture Documentation](DOCKER_ARCHITECTURE.md)
-- [Kubernetes Deployment Guide](../deployment/KUBERNETES_DEPLOYMENT_GUIDE.md)
-- [GitHub Actions Workflow Reference](../.github/workflows/ci-cd-enterprise-banking.yml)
+- [Kubernetes Deployment Guide](DEPLOYMENT_GUIDE_COMPREHENSIVE.md)
+- [GitHub Actions Workflow Reference](ci-cd.puml)
 
 ---
 

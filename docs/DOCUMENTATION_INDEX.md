@@ -100,8 +100,8 @@ This index provides a comprehensive guide to all documentation in the Enterprise
 ## 🔐 FAPI 2.0 Implementation Documentation
 
 ### Migration & Analysis
-- **[FAPI-to-FAPI2-DPoP-Analysis.md](../FAPI-to-FAPI2-DPoP-Analysis.md)** - Original migration analysis
-- **[FAPI2_DPOP_IMPLEMENTATION_COMPLETE_FINAL.md](../FAPI2_DPOP_IMPLEMENTATION_COMPLETE_FINAL.md)** - Implementation completion report
+- **[FAPI-to-FAPI2-DPoP-Analysis.md](security/SECURITY_COMPLIANCE_REPORT.md)** - Original migration analysis
+- **[FAPI2_DPOP_IMPLEMENTATION_COMPLETE_FINAL.md](security/FAPI2_DPOP_IMPLEMENTATION_COMPLETE_FINAL.md)** - Implementation completion report
 
 ### OAuth 2.1 Documentation
 - **[OAuth2.1-Architecture-Guide.md](OAuth2.1-Architecture-Guide.md)**

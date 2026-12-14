@@ -79,7 +79,7 @@ monitoring/
 ## Documentation
 
 - **[MONITORING_DOCUMENTATION.md](./MONITORING_DOCUMENTATION.md)** - Complete implementation guide
-- **[Deploy Script Help](./deploy-monitoring.sh)** - Run `./deploy-monitoring.sh help` for usage
+- **Deploy Script Help (`./deploy-monitoring.sh`)** - Run `./deploy-monitoring.sh help` for usage
 
 ## Banking Standards Achievement
 

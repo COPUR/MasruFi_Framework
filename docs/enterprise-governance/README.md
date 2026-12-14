@@ -11,7 +11,7 @@ This section contains development standards, documentation management, and quali
 - [Documentation Update Summary](documentation/DOCUMENTATION_UPDATE_SUMMARY.md) - Documentation changes
 - [Updated Artifacts Summary](documentation/UPDATED_ARTIFACTS_SUMMARY.md) - Artifact management
 - [Git Setup](documentation/GIT_SETUP.md) - Version control configuration
-- [ Configuration](documentation/.md) - Development environment setup
+- [Git & Environment Setup](documentation/GIT_SETUP.md) - Development environment setup
 
 ## Quality Assurance
 - [Testing Documentation](quality-assurance/TESTING.md) - Testing framework

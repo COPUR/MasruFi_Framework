@@ -234,10 +234,10 @@ All diagrams are embedded in the comprehensive [ARCHITECTURE_DIAGRAMS.md](./ARCH
 
 ## 📚 Related Documentation
 
-- **[TESTING.md](../TESTING.md)** - Comprehensive testing documentation
+- **[TESTING.md](../quality-assurance/TESTING.md)** - Comprehensive testing documentation
 - **[README.md](../README.md)** - Project overview and setup
-- **[GIT_SETUP.md](../GIT_SETUP.md)** - Repository setup guide
-- **[ADR Documents](./architecture/adr/)** - Architectural decision records
+- **[GIT_SETUP.md](./GIT_SETUP.md)** - Repository setup guide
+- **[ADR Documents](../../architecture/adr/)** - Architectural decision records
 
 ---
 
