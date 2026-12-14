@@ -1,18 +1,18 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: loan-management-app
-  namespace: loan-management-system
+  name: masrufi-framework-app
+  namespace: masrufi-framework
   labels:
-    app.kubernetes.io/name: loan-management-system
+    app.kubernetes.io/name: masrufi-framework
     app.kubernetes.io/instance: production
     app.kubernetes.io/version: "1.0.0"
     app.kubernetes.io/component: application
-    app.kubernetes.io/part-of: banking-platform
+    app.kubernetes.io/part-of: masrufi-islamic-finance
     app.kubernetes.io/managed-by: helm
   annotations:
     deployment.kubernetes.io/revision: "1"
-    description: "Enterprise Loan Management System application deployment"
+    description: "MasruFi Islamic Finance Framework application deployment"
 spec:
   replicas: 3
   strategy:
@@ -22,16 +22,16 @@ spec:
       maxSurge: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: loan-management-system
+      app.kubernetes.io/name: masrufi-framework
       app.kubernetes.io/component: application
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: loan-management-system
+        app.kubernetes.io/name: masrufi-framework
         app.kubernetes.io/instance: production
         app.kubernetes.io/version: "1.0.0"
         app.kubernetes.io/component: application
-        app.kubernetes.io/part-of: banking-platform
+        app.kubernetes.io/part-of: masrufi-islamic-finance
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/path: "/actuator/prometheus"
@@ -41,8 +41,8 @@ spec:
         co.elastic.logs/multiline.negate: "true"
         co.elastic.logs/multiline.match: "after"
     spec:
-      serviceAccountName: loan-management-sa
-      automountServiceAccountToken: true
+      serviceAccountName: masrufi-framework-sa
+      automountServiceAccountToken: false
       
       # Security context
       securityContext:
@@ -56,7 +56,7 @@ spec:
       # Init containers for dependency checks
       initContainers:
       - name: wait-for-postgres
-        image: postgres:15-alpine
+        image: postgres:17.11-alpine
         command:
         - sh
         - -c
@@ -70,17 +70,17 @@ spec:
         - name: DATABASE_HOST
           valueFrom:
             configMapKeyRef:
-              name: loan-management-config
+              name: masrufi-framework-config
               key: database.host
         - name: DATABASE_PORT
           valueFrom:
             configMapKeyRef:
-              name: loan-management-config
+              name: masrufi-framework-config
               key: database.port
         - name: DATABASE_USER
           valueFrom:
             secretKeyRef:
-              name: loan-management-secrets
+              name: masrufi-framework-secrets
               key: database.username
         securityContext:
           allowPrivilegeEscalation: false
@@ -92,7 +92,7 @@ spec:
           runAsUser: 1000
       
       - name: wait-for-redis
-        image: redis:7-alpine
+        image: redis:8.6.3-alpine
         command:
         - sh
         - -c
@@ -106,12 +106,12 @@ spec:
         - name: REDIS_HOST
           valueFrom:
             configMapKeyRef:
-              name: loan-management-config
+              name: masrufi-framework-config
               key: redis.host
         - name: REDIS_PORT
           valueFrom:
             configMapKeyRef:
-              name: loan-management-config
+              name: masrufi-framework-config
               key: redis.port
         securityContext:
           allowPrivilegeEscalation: false
@@ -123,8 +123,8 @@ spec:
           runAsUser: 1000
       
       containers:
-      - name: loan-management-app
-        image: loan-management-system:1.0.0
+      - name: masrufi-framework-app
+        image: ghcr.io/copur/masrufi-framework:1.0.0
         imagePullPolicy: IfNotPresent
         
         ports:
@@ -152,44 +152,54 @@ spec:
         - name: DATABASE_URL
           valueFrom:
             secretKeyRef:
-              name: loan-management-secrets
+              name: masrufi-framework-secrets
               key: database.url
         - name: PGUSER
           valueFrom:
             secretKeyRef:
-              name: loan-management-secrets
+              name: masrufi-framework-secrets
               key: database.username
         - name: PGPASSWORD
           valueFrom:
             secretKeyRef:
-              name: loan-management-secrets
+              name: masrufi-framework-secrets
               key: database.password
         
         # Redis configuration
         - name: SPRING_DATA_REDIS_HOST
           valueFrom:
             configMapKeyRef:
-              name: loan-management-config
+              name: masrufi-framework-config
               key: redis.host
         - name: SPRING_DATA_REDIS_PORT
           valueFrom:
             configMapKeyRef:
-              name: loan-management-config
+              name: masrufi-framework-config
               key: redis.port
         
         # Kafka configuration
         - name: SPRING_KAFKA_BOOTSTRAP_SERVERS
           valueFrom:
             configMapKeyRef:
-              name: loan-management-config
+              name: masrufi-framework-config
               key: kafka.bootstrap-servers
         
-        # JWT configuration
-        - name: JWT_SECRET
+        # FAPI 2.0 Asymmetric JWS & RFC 9449 DPoP configuration
+        - name: MASRUFI_SECURITY_FAPI2_ISSUER
+          valueFrom:
+            configMapKeyRef:
+              name: masrufi-framework-config
+              key: fapi2.issuer
+        - name: MASRUFI_SECURITY_FAPI2_AUDIENCE
+          valueFrom:
+            configMapKeyRef:
+              name: masrufi-framework-config
+              key: fapi2.audience
+        - name: MASRUFI_SECURITY_FAPI2_PUBLIC_KEYS_JSON
           valueFrom:
             secretKeyRef:
-              name: loan-management-secrets
-              key: jwt.secret
+              name: masrufi-framework-secrets
+              key: fapi2.public-keys-json
         
         # Health check endpoints
         livenessProbe:
@@ -277,11 +287,11 @@ spec:
           sizeLimit: 2Gi
       - name: config-volume
         configMap:
-          name: loan-management-config
+          name: masrufi-framework-config
           defaultMode: 0444
       - name: secrets-volume
         secret:
-          secretName: loan-management-secrets
+          secretName: masrufi-framework-secrets
           defaultMode: 0400
       
       # Pod settings
@@ -305,7 +315,7 @@ spec:
                 - key: app.kubernetes.io/name
                   operator: In
                   values:
-                  - loan-management-system
+                  - masrufi-framework
               topologyKey: kubernetes.io/hostname
         
         # Node affinity for application nodes
@@ -330,16 +340,16 @@ spec:
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: loan-management-hpa
-  namespace: loan-management-system
+  name: masrufi-framework-hpa
+  namespace: masrufi-framework
   labels:
-    app.kubernetes.io/name: loan-management-system
+    app.kubernetes.io/name: masrufi-framework
     app.kubernetes.io/component: autoscaler
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: loan-management-app
+    name: masrufi-framework-app
   minReplicas: 3
   maxReplicas: 10
   metrics:
@@ -374,14 +384,14 @@ spec:
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: loan-management-pdb
-  namespace: loan-management-system
+  name: masrufi-framework-pdb
+  namespace: masrufi-framework
   labels:
-    app.kubernetes.io/name: loan-management-system
+    app.kubernetes.io/name: masrufi-framework
     app.kubernetes.io/component: disruption-budget
 spec:
   minAvailable: 2
   selector:
     matchLabels:
-      app.kubernetes.io/name: loan-management-system
+      app.kubernetes.io/name: masrufi-framework
       app.kubernetes.io/component: application

@@ -1,0 +1,133 @@
+# MSF Cumulative Regression Manifest — MVP-4 (MSF-J3-REPAY)
+# Enforced by .github/workflows/regression.yml under CUMULATIVE REGRESSION RULE
+
+family: MSF
+milestone: MVP-4
+base_main_commit: e8e452606a4add59783c5d311b3dfd28b038d9d7
+cumulative_cucumber_tags: "@mvp or @mvp2 or @mvp3 or @mvp4"
+zero_tests_deleted_or_weakened: true
+unit_contract_gate_command: "gradle clean check --no-daemon"
+acceptance_gate_command: "gradle test --tests com.masrufi.framework.acceptance.RunMsfAcceptanceSuite -Dcucumber.filter.tags='@mvp or @mvp2 or @mvp3 or @mvp4' --no-daemon"
+jacoco_line_coverage: 93.36% (3753/4020)
+jacoco_class_coverage: 100.00% (153/153)
+jacoco_branch_coverage: 72.44% (920/1270)
+junit_totals: tests=133, failures=0, errors=0, skipped=12
+cucumber_totals: total=39, executed_passed=27, deferred_preexisting=12
+locked_grader_sha256:
+  - 3369e8232b36e1c07009e5a07323392b97240691bdf4213f859a52399295a5fc  src/test/resources/features/msf/06_msf_j3_repay.feature
+  - 7cd7b331423058b3c4d827b1a810be86f669319296ed4c57912bcf2b94afe847  src/test/java/com/masrufi/framework/acceptance/MsfJ3RepaySteps.java
+  - 2630858d6a4c546c54ed74ba76168a13c81e75d38e2c4bee6c205aae0ffecd11  e2e/msf-j3-repay.mjs
+  - 248e35f23bf2993b5516d535be1e12101c4d6bf98e04f0d7e449cb1de5ba5de5  src/test/resources/features/msf/05_msf_j2_cancel.feature
+  - d25281d59c0de26847a4c9c55ad5f4c17b96c7ed8c87bfd909e6ac54a9c1e099  src/test/java/com/masrufi/framework/acceptance/MsfJ2CancelSteps.java
+  - cdd29271319ced9dd2dbc340bf70e19986ba1beccbd3784d15cee158b240fc4b  e2e/msf-j2-cancel.mjs
+  - 39c563fe3fba1b2c3dfb8cff20e073986f4d17f6ce8ad03417d5a366e9ddca59  e2e/msf-j1-sign.mjs
+  - 31f2c302c5455b578bca6a06d8553f46febb5e43192d32ac1088495185f34a92  src/test/resources/features/msf/04_msf_j1_sign.feature
+
+## 1. UI_JOURNEYS (Playwright Real Browser + Local OIDC + FAPI2/DPoP)
+- MSF-J1 | e2e/murabaha-journey.mjs | 7/7 | PASS | inherited=MVP-1
+  - J1_same_origin_dashboard: PASS
+  - J2_unauth_fail_closed: PASS
+  - J3_bad_password_refused: PASS
+  - J4_agent_dpop_login: PASS
+  - J5_murabaha_prepared: PASS
+  - J6_human_signer_hitl: PASS
+  - J7_schedule_and_outbox: PASS
+- MSF-J1-SIGN | e2e/msf-j1-sign.mjs | 6/6 | PASS | inherited=MVP-2
+  - S1_agent_dpop_prepare: PASS
+  - S2_agent_cannot_sign_403: PASS
+  - S3_schedule_refused_before_sign_409: PASS
+  - S4_human_sign_then_schedule_ok: PASS
+  - S5_sharia_prohibited_asset_rejected: PASS
+  - S6_sharia_draft_catalogue_blocked: PASS
+- MSF-J2-CANCEL | e2e/msf-j2-cancel.mjs | 5/5 | PASS | inherited=MVP-3
+  - C1_agent_prepare_unsigned: PASS
+  - C2_customer_revoke_cancels_unsigned_and_blocks_sign_409: PASS
+  - C3_post_sign_revoke_keeps_signed_and_schedule: PASS
+  - C4_over_limit_422_and_revoked_403: PASS
+  - C5_idempotent_retry_single_case: PASS
+- MSF-J3-REPAY | e2e/msf-j3-repay.mjs | 5/5 | PASS | milestone=MVP-4
+  - R1_schedule_and_repay_controls_ready: PASS
+  - R2_customer_pays_instalment_1_in_dashboard: PASS
+  - R3_late_zero_interest_charity_and_unsigned_409: PASS
+  - R4_idempotent_payment_pays_once: PASS
+  - R5_early_settlement_zero_penalty: PASS
+
+## 2. CUCUMBER_ACCEPTANCE (@mvp or @mvp2 or @mvp3 or @mvp4) — Executed Passed (27)
+- Murabaha financing journey :: Request, screen, contract, human signature and schedule | PASS
+- Murabaha financing journey :: The agent cannot sign on the customer's behalf | PASS
+- Murabaha financing journey :: Schedule cannot be generated before signature | PASS
+- Murabaha financing journey :: Sharia screening fails closed - #1.1 | PASS
+- Murabaha financing journey :: Sharia screening fails closed - #1.2 | PASS
+- Murabaha financing journey :: Mandate limits and revocation are enforced - #1.1 | PASS
+- Murabaha financing journey :: Mandate limits and revocation are enforced - #1.2 | PASS
+- Murabaha financing journey :: Repeated request with the same idempotency key creates one case | PASS
+- Banking payment allocation waterfall and regulatory compliance :: Servicer allocates Qard Hassan payment in strict Sharia waterfall order and updates loan balance | PASS
+- Banking payment allocation waterfall and regulatory compliance :: Partial payment and RESPA 60-day transfer safe harbor protect borrower from late fees | PASS
+- Banking payment allocation waterfall and regulatory compliance :: Borrower self-attestation is forbidden and Sharia charity commitment is segregated from servicer fees | PASS
+- Murabaha human-only signature, schedule gating, and fail-closed Sharia screening :: Agent cannot sign a Murabaha contract on the customer's behalf | PASS
+- Murabaha human-only signature, schedule gating, and fail-closed Sharia screening :: Repayment schedule is refused before human signature | PASS
+- Murabaha human-only signature, schedule gating, and fail-closed Sharia screening :: Human customer signs via the UI and 24-month repayment schedule succeeds | PASS
+- Murabaha human-only signature, schedule gating, and fail-closed Sharia screening :: Failed Sharia screening stops the case fail-closed - #1.1 | PASS
+- Murabaha human-only signature, schedule gating, and fail-closed Sharia screening :: Failed Sharia screening stops the case fail-closed - #1.2 | PASS
+- Murabaha mandate limits, revocation compensation and idempotent requests :: Mandate revoked before signature cancels the case | PASS
+- Murabaha mandate limits, revocation compensation and idempotent requests :: Mandate revocation after human signature leaves the signed case intact | PASS
+- Murabaha mandate limits, revocation compensation and idempotent requests :: Mandate limits and revocation are enforced on new requests - #1.1 | PASS
+- Murabaha mandate limits, revocation compensation and idempotent requests :: Mandate limits and revocation are enforced on new requests - #1.2 | PASS
+- Murabaha mandate limits, revocation compensation and idempotent requests :: Retrying a request with the same idempotency key creates one case | PASS
+- Murabaha instalment repayment and early settlement without riba :: Customer pays an instalment in the dashboard | PASS
+- Murabaha instalment repayment and early settlement without riba :: Late payment does not accrue interest | PASS
+- Murabaha instalment repayment and early settlement without riba :: Payment for an unsigned case is refused | PASS
+- Murabaha instalment repayment and early settlement without riba :: Retrying a payment with the same idempotency key pays once | PASS
+- Murabaha instalment repayment and early settlement without riba :: Early settlement closes the case with no penalty | PASS
+- MSF ADM rules, data, technology and contract compliance for murabaha :: The murabaha service conforms to its OpenAPI contract | PASS
+
+## 2b. CUCUMBER_DEFERRED_PREEXISTING (@gap / Wave-1 ADM Deferred — 12)
+- Murabaha financing journey :: Mandate revoked mid-journey cancels the case (compensation) | DEFERRED_PREEXISTING | Deferred @gap scenario (cancellation/repayment/kill-switch endpoints out of scope for MSF-18)
+- Murabaha instalment repayment without riba :: Late payment does not accrue interest | DEFERRED_PREEXISTING | Deferred @gap scenario (cancellation/repayment/kill-switch endpoints out of scope for MSF-18)
+- Murabaha instalment repayment without riba :: Payment for an unsigned case is refused | DEFERRED_PREEXISTING | Deferred @gap scenario (cancellation/repayment/kill-switch endpoints out of scope for MSF-18)
+- MSF ADM rules, data, technology and contract compliance for murabaha :: The murabaha price cannot change after signature | DEFERRED_PREEXISTING | Deferred ADM phase under Wave 1 v0.1 freeze (only @adm-g @mvp-v0.1 active)
+- MSF ADM rules, data, technology and contract compliance for murabaha :: The financier must own the asset before the murabaha contract is prepared | DEFERRED_PREEXISTING | Deferred @gap scenario (cancellation/repayment/kill-switch endpoints out of scope for MSF-18)
+- MSF ADM rules, data, technology and contract compliance for murabaha :: Every screening decision records the rule catalogue version | DEFERRED_PREEXISTING | Deferred ADM phase under Wave 1 v0.1 freeze (only @adm-g @mvp-v0.1 active)
+- MSF ADM rules, data, technology and contract compliance for murabaha :: Murabaha events use the CloudEvents envelope with the mandate id | DEFERRED_PREEXISTING | Deferred ADM phase under Wave 1 v0.1 freeze (only @adm-g @mvp-v0.1 active)
+- MSF ADM rules, data, technology and contract compliance for murabaha :: The murabaha journey is traceable and leaks no secrets | DEFERRED_PREEXISTING | Deferred ADM phase under Wave 1 v0.1 freeze (only @adm-g @mvp-v0.1 active)
+- MSF ADM rules, data, technology and contract compliance for murabaha :: Murabaha events conform to their AsyncAPI contract | DEFERRED_PREEXISTING | Deferred ADM phase under Wave 1 v0.1 freeze (only @adm-g @mvp-v0.1 active)
+- MSF ADM guardrails and change rules :: Murabaha journeys stay inside the product family | DEFERRED_PREEXISTING | Deferred ADM phase under Wave 1 v0.1 freeze (only @adm-g @mvp-v0.1 active)
+- MSF ADM guardrails and change rules :: An engaged kill switch stops the agent from starting murabaha cases | DEFERRED_PREEXISTING | Deferred @gap scenario (cancellation/repayment/kill-switch endpoints out of scope for MSF-18)
+- MSF ADM guardrails and change rules :: The murabaha contract stays backward compatible | DEFERRED_PREEXISTING | Deferred ADM phase under Wave 1 v0.1 freeze (only @adm-g @mvp-v0.1 active)
+
+## 3. UNIT_CONTRACT_INTEGRATION (gradle clean check — 35 suites)
+- Examples | tests=2 | failures=0 | errors=0 | skipped=0 | PASS
+- Examples | tests=2 | failures=0 | errors=0 | skipped=0 | PASS
+- Examples | tests=2 | failures=0 | errors=0 | skipped=0 | PASS
+- Examples | tests=2 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.api.ai.AIAssistantRestControllerIntegrationTest | tests=1 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.api.loan.LoanControllerIntegrationTest | tests=1 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.api.loan.LoanWaterfallControllerIntegrationTest | tests=1 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.api.murabaha.MurabahaJourneyIntegrationTest | tests=4 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.api.ui.LocalOidcAndOperatorUiIntegrationTest | tests=1 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.application.ai.AIAssistantApplicationServiceTest | tests=1 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.application.audit.AuditServiceIntegrationTest | tests=1 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.application.audit.AuditServiceTest | tests=1 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.application.loan.LoanOrchestrationServiceTest | tests=2 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.application.murabaha.MurabahaIdempotencyAndOutboxUnitTest | tests=2 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.application.service.LoanServiceTest | tests=12 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.application.service.PaymentServiceTest | tests=9 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.application.waterfall.PaymentAllocationWaterfallServiceTest | tests=5 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.contracts.MasrufiContractSpecTest | tests=1 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.domain.common.MoneyTest | tests=13 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.domain.ijarah.IjarahLeaseTest | tests=5 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.domain.istisna.IstisnaContractTest | tests=6 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.domain.murabaha.MurabahaContractTest | tests=6 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.domain.murabaha.journey.MurabahaJourneyDomainTest | tests=5 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.domain.musharakah.MusharakahPartnershipTest | tests=5 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.domain.qardhassan.QardHassanLoanTest | tests=6 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.domain.salam.SalamContractTest | tests=5 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.infrastructure.security.Fapi2ControllerSecurityInterceptorTest | tests=1 | failures=0 | errors=0 | skipped=0 | PASS
+- Murabaha financing journey | tests=5 | failures=0 | errors=0 | skipped=1 | PASS
+- Murabaha instalment repayment without riba | tests=2 | failures=0 | errors=0 | skipped=2 | PASS
+- Banking payment allocation waterfall and regulatory compliance | tests=3 | failures=0 | errors=0 | skipped=0 | PASS
+- Murabaha human-only signature, schedule gating, and fail-closed Sharia screening | tests=3 | failures=0 | errors=0 | skipped=0 | PASS
+- Murabaha mandate limits, revocation compensation and idempotent requests | tests=3 | failures=0 | errors=0 | skipped=0 | PASS
+- Murabaha instalment repayment and early settlement without riba | tests=5 | failures=0 | errors=0 | skipped=0 | PASS
+- MSF ADM rules, data, technology and contract compliance for murabaha | tests=7 | failures=0 | errors=0 | skipped=6 | PASS
+- MSF ADM guardrails and change rules | tests=3 | failures=0 | errors=0 | skipped=3 | PASS

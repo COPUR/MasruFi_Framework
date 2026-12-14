@@ -1,0 +1,1031 @@
+package com.masrufi.framework.application.murabaha;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masrufi.framework.application.idempotency.IdempotencyProperties;
+import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
+import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
+import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseNotFoundException;
+import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseStatus;
+import com.masrufi.framework.domain.murabaha.journey.MurabahaFinancingCase;
+import com.masrufi.framework.domain.murabaha.journey.MurabahaInstallment;
+import com.masrufi.framework.domain.murabaha.journey.MurabahaStateConflictException;
+import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleCatalog;
+import com.masrufi.framework.domain.murabaha.journey.ShariaComplianceException;
+import com.masrufi.framework.domain.murabaha.journey.ShariaScreeningResult;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Orchestrates the bounded MSF-J1 (LN-19) Murabaha financing journey with family-local
+ * mandates, caller ownership & dual-control HITL binding, pessimistic DB locks,
+ * versioned Sharia screening, durable idempotency (including 422 replays), and
+ * transactional CloudEvents outbox emission.
+ */
+@Service
+public class MurabahaJourneyService {
+
+    public static final String TOPIC_ISLAMIC_EVENTS = "amanahfi.islamic.events";
+    public static final String CLOUD_EVENTS_SPEC = "1.0";
+    public static final String CLOUD_EVENTS_SOURCE = "urn:masrufi:msf:murabaha";
+
+    private static final Pattern NON_ZERO_TRACEPARENT = Pattern.compile(
+        "^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$"
+    );
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
+    private final ShariaBoardRuleCatalog ruleCatalog;
+    private final AgentMandateRepositoryPort mandateRepository;
+    private final MurabahaCaseRepositoryPort caseRepository;
+    private final OutboxPublishPort outboxPublisher;
+    private final ObjectMapper objectMapper;
+    private final Clock clock;
+    private final IdempotencyStore idempotencyStore;
+    private final MurabahaRepaymentLedgerPort repaymentLedger;
+
+    @Autowired
+    public MurabahaJourneyService(
+        ShariaBoardRuleCatalog ruleCatalog,
+        AgentMandateRepositoryPort mandateRepository,
+        MurabahaCaseRepositoryPort caseRepository,
+        OutboxPublishPort outboxPublisher,
+        IdempotencyRepositoryPort idempotencyRepository,
+        ObjectMapper objectMapper,
+        ObjectProvider<Clock> clockProvider,
+        ObjectProvider<MurabahaRepaymentLedgerPort> repaymentLedgerProvider,
+        ObjectProvider<IdempotencyProperties> idempotencyPropertiesProvider
+    ) {
+        this(
+            ruleCatalog,
+            mandateRepository,
+            caseRepository,
+            outboxPublisher,
+            idempotencyRepository,
+            objectMapper,
+            clockProvider.getIfAvailable(Clock::systemUTC),
+            repaymentLedgerProvider.getIfAvailable(),
+            idempotencyPropertiesProvider != null
+                ? idempotencyPropertiesProvider.getIfAvailable(IdempotencyProperties::new)
+                : new IdempotencyProperties()
+        );
+    }
+
+    public MurabahaJourneyService(
+        ShariaBoardRuleCatalog ruleCatalog,
+        AgentMandateRepositoryPort mandateRepository,
+        MurabahaCaseRepositoryPort caseRepository,
+        OutboxPublishPort outboxPublisher,
+        IdempotencyRepositoryPort idempotencyRepository,
+        ObjectMapper objectMapper
+    ) {
+        this(
+            ruleCatalog,
+            mandateRepository,
+            caseRepository,
+            outboxPublisher,
+            idempotencyRepository,
+            objectMapper,
+            Clock.systemUTC(),
+            null,
+            new IdempotencyProperties()
+        );
+    }
+
+    public MurabahaJourneyService(
+        ShariaBoardRuleCatalog ruleCatalog,
+        AgentMandateRepositoryPort mandateRepository,
+        MurabahaCaseRepositoryPort caseRepository,
+        OutboxPublishPort outboxPublisher,
+        IdempotencyRepositoryPort idempotencyRepository,
+        ObjectMapper objectMapper,
+        Clock clock
+    ) {
+        this(
+            ruleCatalog,
+            mandateRepository,
+            caseRepository,
+            outboxPublisher,
+            idempotencyRepository,
+            objectMapper,
+            clock,
+            null,
+            new IdempotencyProperties()
+        );
+    }
+
+    public MurabahaJourneyService(
+        ShariaBoardRuleCatalog ruleCatalog,
+        AgentMandateRepositoryPort mandateRepository,
+        MurabahaCaseRepositoryPort caseRepository,
+        OutboxPublishPort outboxPublisher,
+        IdempotencyRepositoryPort idempotencyRepository,
+        ObjectMapper objectMapper,
+        Clock clock,
+        MurabahaRepaymentLedgerPort repaymentLedger
+    ) {
+        this(
+            ruleCatalog,
+            mandateRepository,
+            caseRepository,
+            outboxPublisher,
+            idempotencyRepository,
+            objectMapper,
+            clock,
+            repaymentLedger,
+            new IdempotencyProperties()
+        );
+    }
+
+    private MurabahaJourneyService(
+        ShariaBoardRuleCatalog ruleCatalog,
+        AgentMandateRepositoryPort mandateRepository,
+        MurabahaCaseRepositoryPort caseRepository,
+        OutboxPublishPort outboxPublisher,
+        IdempotencyRepositoryPort idempotencyRepository,
+        ObjectMapper objectMapper,
+        Clock clock,
+        MurabahaRepaymentLedgerPort repaymentLedger,
+        IdempotencyProperties idempotencyProperties
+    ) {
+        this.ruleCatalog = Objects.requireNonNull(ruleCatalog, "ruleCatalog must not be null");
+        this.mandateRepository = Objects.requireNonNull(mandateRepository, "mandateRepository must not be null");
+        this.caseRepository = Objects.requireNonNull(caseRepository, "caseRepository must not be null");
+        this.outboxPublisher = Objects.requireNonNull(outboxPublisher, "outboxPublisher must not be null");
+        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.repaymentLedger = repaymentLedger;
+        IdempotencyProperties props = Objects.requireNonNull(
+            idempotencyProperties,
+            "idempotencyProperties must not be null"
+        );
+        this.idempotencyStore = new IdempotencyStore(
+            this.clock,
+            props.getTtlDuration(),
+            Objects.requireNonNull(idempotencyRepository, "idempotencyRepository must not be null"),
+            this.objectMapper,
+            props.getMaxInMemoryEntries()
+        );
+    }
+
+    @Transactional
+    public AgentMandate createMandate(
+        String idempotencyKey,
+        String principalId,
+        String agentId,
+        String customerId,
+        Set<String> scopes,
+        long maxFinancingMinor,
+        long dailyAggregateCapMinor,
+        String currency,
+        Set<String> allowedAssetCategories,
+        Instant expiresAt
+    ) {
+        if (!Objects.equals(principalId, agentId)) {
+            throw new MandateViolationException("Authenticated principal does not match mandate agentId");
+        }
+        String fp = IdempotencyStore.fingerprint(
+            "createMandate:" + principalId + "|" + agentId + "|" + customerId + "|" + scopes + "|"
+                + maxFinancingMinor + "|" + dailyAggregateCapMinor + "|" + currency + "|"
+                + allowedAssetCategories + "|" + expiresAt
+        );
+        return idempotencyStore.executeScoped("mandate:create:" + principalId, idempotencyKey, fp, AgentMandate.class, () -> {
+            String mandateId = "mnd-" + UUID.randomUUID().toString().substring(0, 12);
+            AgentMandate mandate = new AgentMandate(
+                mandateId,
+                agentId,
+                customerId,
+                scopes,
+                maxFinancingMinor,
+                dailyAggregateCapMinor,
+                currency,
+                allowedAssetCategories,
+                expiresAt
+            );
+            return mandateRepository.save(mandate);
+        });
+    }
+
+    @Transactional(readOnly = true)
+    public AgentMandate getMandate(String mandateId, String principalId, boolean shariaAuditor) {
+        AgentMandate mandate = findMandateOrThrowNotFound(mandateId);
+        if (!shariaAuditor && !Objects.equals(principalId, mandate.getAgentId())) {
+            throw new MandateViolationException("Caller is not authorized to read mandate: " + mandateId);
+        }
+        return mandate;
+    }
+
+    @Transactional
+    public AgentMandate revokeMandate(
+        String idempotencyKey,
+        String principalId,
+        boolean shariaAuditor,
+        String mandateId,
+        String reason
+    ) {
+        return revokeMandate(idempotencyKey, UUID.randomUUID().toString(), null, principalId, shariaAuditor, false, mandateId, reason);
+    }
+
+    @Transactional
+    public AgentMandate revokeMandate(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String principalId,
+        boolean shariaAuditor,
+        boolean humanSigner,
+        String mandateId,
+        String reason
+    ) {
+        String validTraceparent = resolveTraceparent(traceparent);
+        String fp = IdempotencyStore.fingerprint(
+            "revokeMandate:" + principalId + "|" + shariaAuditor + "|" + humanSigner + "|" + mandateId + "|" + reason
+        );
+        return idempotencyStore.executeScoped("mandate:revoke:" + principalId, idempotencyKey, fp, AgentMandate.class, () -> {
+            AgentMandate mandate = mandateRepository.findByIdForUpdate(mandateId)
+                .orElseThrow(() -> new MurabahaCaseNotFoundException("Mandate not found: " + mandateId));
+            boolean authorizedCustomer = Objects.equals(principalId, mandate.getCustomerId())
+                || (humanSigner && !Objects.equals(principalId, mandate.getAgentId()));
+            if (!shariaAuditor && !Objects.equals(principalId, mandate.getAgentId()) && !authorizedCustomer) {
+                throw new MandateViolationException("Caller is not authorized to revoke mandate: " + mandateId);
+            }
+            mandate.revoke();
+            AgentMandate savedMandate = mandateRepository.save(mandate);
+
+            String actorType = shariaAuditor ? "SHARIA_AUDITOR" : (authorizedCustomer ? "HUMAN_SIGNER" : "AGENT");
+            for (MurabahaFinancingCase c : caseRepository.findByMandateIdForUpdate(mandateId)) {
+                if (c.cancelOnMandateRevoked()) {
+                    MurabahaFinancingCase savedCase = caseRepository.save(c);
+                    emitAuditEvent(
+                        savedCase.getCaseId(),
+                        mandateId,
+                        principalId,
+                        actorType,
+                        "MANDATE_REVOKED_CANCEL",
+                        "CANCELLED",
+                        savedCase.getShariaRuleVersion(),
+                        fapiInteractionId,
+                        validTraceparent
+                    );
+                }
+            }
+            return savedMandate;
+        });
+    }
+
+    @Transactional(noRollbackFor = MandateViolationException.class)
+    public MurabahaFinancingCase requestFinancing(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String actorId,
+        String mandateId,
+        String customerId,
+        String assetCategory,
+        String assetDescription,
+        String supplierRef,
+        long costPriceMinor,
+        long proposedMarkupMinor,
+        String currency,
+        int installmentCount,
+        String shariaRuleVersion
+    ) {
+        String validTraceparent = resolveTraceparent(traceparent);
+        String fp = IdempotencyStore.fingerprint(
+            "request:" + actorId + "|" + mandateId + "|" + customerId + "|" + assetCategory + "|"
+                + assetDescription + "|" + supplierRef + "|" + costPriceMinor + "|"
+                + proposedMarkupMinor + "|" + currency + "|" + installmentCount + "|" + shariaRuleVersion
+        );
+        return idempotencyStore.executeScoped(
+            "murabaha:request:" + actorId,
+            idempotencyKey,
+            fp,
+            MurabahaFinancingCase.class,
+            () -> {
+                AgentMandate mandate = requireOwnedMandateForUpdate(mandateId, actorId);
+                long totalSaleMinor = Math.addExact(costPriceMinor, proposedMarkupMinor);
+                Instant now = clock.instant();
+                try {
+                    mandate.authorizeAndRecordUsage(
+                        "msf:murabaha:request",
+                        customerId,
+                        assetCategory,
+                        totalSaleMinor,
+                        currency,
+                        now
+                    );
+                } catch (MandateViolationException ex) {
+                    emitAuditEvent(
+                        "uncreated", mandateId, actorId, "AGENT", "REQUEST_FINANCING",
+                        "DENIED", shariaRuleVersion, fapiInteractionId, validTraceparent
+                    );
+                    throw ex;
+                }
+
+                String caseId = "mrb-" + UUID.randomUUID().toString().substring(0, 12);
+                MurabahaFinancingCase financingCase = MurabahaFinancingCase.request(
+                    caseId,
+                    mandateId,
+                    customerId,
+                    assetCategory,
+                    assetDescription,
+                    supplierRef,
+                    costPriceMinor,
+                    proposedMarkupMinor,
+                    currency,
+                    installmentCount,
+                    shariaRuleVersion
+                );
+                mandateRepository.save(mandate);
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
+
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("caseId", savedCase.getCaseId());
+                payload.put("mandateId", mandateId);
+                payload.put("customerId", customerId);
+                payload.put("assetCategory", assetCategory);
+                payload.put("supplierRef", supplierRef);
+                payload.put("costPriceMinor", costPriceMinor);
+                payload.put("proposedMarkupMinor", proposedMarkupMinor);
+                payload.put("currency", currency);
+                payload.put("installmentCount", installmentCount);
+                payload.put("shariaRuleVersion", shariaRuleVersion);
+
+                emitConfirmedEvent("evt.msf.murabaha.requested.v1", caseId, mandateId, validTraceparent, payload);
+                emitAuditEvent(
+                    caseId, mandateId, actorId, "AGENT", "REQUEST_FINANCING",
+                    "ALLOWED", shariaRuleVersion, fapiInteractionId, validTraceparent
+                );
+                return savedCase;
+            }
+        );
+    }
+
+    @Transactional(noRollbackFor = ShariaComplianceException.class)
+    public MurabahaFinancingCase screenFinancing(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String actorId,
+        String caseId,
+        String mandateId,
+        boolean supplierOwnershipVerified,
+        boolean fixedNonCompoundingPrice
+    ) {
+        String validTraceparent = resolveTraceparent(traceparent);
+        String fp = IdempotencyStore.fingerprint(
+            "screen:" + actorId + "|" + caseId + "|" + mandateId + "|"
+                + supplierOwnershipVerified + "|" + fixedNonCompoundingPrice
+        );
+        return idempotencyStore.executeScoped(
+            "murabaha:screen:" + actorId,
+            idempotencyKey,
+            fp,
+            MurabahaFinancingCase.class,
+            () -> {
+                MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
+                AgentMandate mandate = requireCaseMandateForUpdate(financingCase, mandateId, actorId);
+                mandate.authorize(
+                    "msf:murabaha:screen",
+                    financingCase.getCustomerId(),
+                    financingCase.getAssetCategory(),
+                    0L,
+                    financingCase.getCurrency(),
+                    clock.instant()
+                );
+
+                ShariaScreeningResult result;
+                try {
+                    result = financingCase.screen(
+                        ruleCatalog,
+                        supplierOwnershipVerified,
+                        fixedNonCompoundingPrice,
+                        clock.instant()
+                    );
+                } catch (ShariaComplianceException ex) {
+                    emitAuditEvent(
+                        caseId, mandateId, actorId, "AGENT", "SHARIA_SCREENING",
+                        "DENIED", financingCase.getShariaRuleVersion(), fapiInteractionId, validTraceparent
+                    );
+                    throw ex;
+                }
+
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
+
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("caseId", caseId);
+                payload.put("mandateId", mandateId);
+                payload.put("shariaRuleVersion", result.ruleVersion());
+                payload.put("approved", result.approved());
+                payload.put("reasons", result.reasons());
+                payload.put("evaluatedAt", result.evaluatedAt().toString());
+
+                emitConfirmedEvent("evt.msf.murabaha.sharia-screened.v1", caseId, mandateId, validTraceparent, payload);
+                emitAuditEvent(
+                    caseId,
+                    mandateId,
+                    actorId,
+                    "AGENT",
+                    "SHARIA_SCREENING",
+                    result.approved() ? "ALLOWED" : "DENIED",
+                    result.ruleVersion(),
+                    fapiInteractionId,
+                    validTraceparent
+                );
+                if (!result.approved()) {
+                    throw new ShariaComplianceException(String.join("; ", result.reasons()));
+                }
+                return savedCase;
+            }
+        );
+    }
+
+    @Transactional
+    public MurabahaFinancingCase prepareContract(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String actorId,
+        String caseId,
+        String mandateId,
+        String assetAcquisitionRef
+    ) {
+        String validTraceparent = resolveTraceparent(traceparent);
+        String fp = IdempotencyStore.fingerprint(
+            "contract:" + actorId + "|" + caseId + "|" + mandateId + "|" + assetAcquisitionRef
+        );
+        return idempotencyStore.executeScoped(
+            "murabaha:contract:" + actorId,
+            idempotencyKey,
+            fp,
+            MurabahaFinancingCase.class,
+            () -> {
+                MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
+                AgentMandate mandate = requireCaseMandateForUpdate(financingCase, mandateId, actorId);
+                mandate.authorize(
+                    "msf:murabaha:contract",
+                    financingCase.getCustomerId(),
+                    financingCase.getAssetCategory(),
+                    0L,
+                    financingCase.getCurrency(),
+                    clock.instant()
+                );
+
+                financingCase.prepareContract(assetAcquisitionRef);
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
+
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("caseId", caseId);
+                payload.put("mandateId", mandateId);
+                payload.put("assetAcquisitionRef", assetAcquisitionRef);
+                payload.put("costPriceMinor", savedCase.getCostPriceMinor());
+                payload.put("markupMinor", savedCase.getMarkupMinor());
+                payload.put("totalSaleMinor", savedCase.getTotalSaleMinor());
+                payload.put("currency", savedCase.getCurrency());
+                payload.put("awaitingHumanSignature", true);
+
+                emitConfirmedEvent("evt.msf.murabaha.contract-prepared.v1", caseId, mandateId, validTraceparent, payload);
+                emitAuditEvent(
+                    caseId, mandateId, actorId, "AGENT", "PREPARE_CONTRACT",
+                    "ALLOWED", savedCase.getShariaRuleVersion(), fapiInteractionId, validTraceparent
+                );
+                return savedCase;
+            }
+        );
+    }
+
+    @Transactional
+    public MurabahaFinancingCase signContract(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String authenticatedSignerId,
+        String caseId,
+        String humanSignerId,
+        String signatureReference,
+        boolean approved
+    ) {
+        if (!Objects.equals(authenticatedSignerId, humanSignerId)) {
+            throw new MandateViolationException("Authenticated signer principal does not match humanSignerId");
+        }
+        String validTraceparent = resolveTraceparent(traceparent);
+        String fp = IdempotencyStore.fingerprint(
+            "sign:" + authenticatedSignerId + "|" + caseId + "|" + humanSignerId + "|"
+                + signatureReference + "|" + approved
+        );
+        return idempotencyStore.executeScoped(
+            "murabaha:sign:" + authenticatedSignerId,
+            idempotencyKey,
+            fp,
+            MurabahaFinancingCase.class,
+            () -> {
+                MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
+                AgentMandate mandate = mandateRepository.findById(financingCase.getMandateId())
+                    .orElseThrow(() -> new MandateViolationException(
+                        "Mandate not found: " + financingCase.getMandateId()
+                    ));
+                if (Objects.equals(authenticatedSignerId, mandate.getAgentId())) {
+                    throw new MandateViolationException(
+                        "Dual-control violation: originating agent cannot sign its own Murabaha contract"
+                    );
+                }
+
+                Instant now = clock.instant();
+                financingCase.recordHumanSignature(authenticatedSignerId, signatureReference, approved, now);
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
+
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("caseId", caseId);
+                payload.put("mandateId", savedCase.getMandateId());
+                payload.put("humanSignerId", authenticatedSignerId);
+                payload.put("signatureReference", signatureReference);
+                payload.put("approved", approved);
+                payload.put("signedAt", now.toString());
+
+                emitConfirmedEvent(
+                    "evt.msf.murabaha.contract-signed.v1",
+                    caseId,
+                    savedCase.getMandateId(),
+                    validTraceparent,
+                    payload
+                );
+                emitAuditEvent(
+                    caseId,
+                    savedCase.getMandateId(),
+                    authenticatedSignerId,
+                    "HUMAN_SIGNER",
+                    "HITL_SIGNATURE",
+                    approved ? "ALLOWED" : "DENIED",
+                    savedCase.getShariaRuleVersion(),
+                    fapiInteractionId,
+                    validTraceparent
+                );
+                return savedCase;
+            }
+        );
+    }
+
+    @Transactional
+    public MurabahaFinancingCase generateSchedule(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String actorId,
+        String caseId,
+        String mandateId,
+        LocalDate firstDueDate
+    ) {
+        String validTraceparent = resolveTraceparent(traceparent);
+        String fp = IdempotencyStore.fingerprint(
+            "schedule:" + actorId + "|" + caseId + "|" + mandateId + "|" + firstDueDate
+        );
+        return idempotencyStore.executeScoped(
+            "murabaha:schedule:" + actorId,
+            idempotencyKey,
+            fp,
+            MurabahaFinancingCase.class,
+            () -> {
+                MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
+                AgentMandate mandate = requireCaseMandateForUpdate(financingCase, mandateId, actorId);
+                boolean postSignScheduleAfterRevoke = mandate.isRevoked()
+                    && financingCase.getStatus() == MurabahaCaseStatus.CONTRACT_SIGNED
+                    && financingCase.isHumanSignatureRecorded();
+                if (!postSignScheduleAfterRevoke) {
+                    mandate.authorize(
+                        "msf:murabaha:schedule",
+                        financingCase.getCustomerId(),
+                        financingCase.getAssetCategory(),
+                        0L,
+                        financingCase.getCurrency(),
+                        clock.instant()
+                    );
+                }
+
+                List<MurabahaInstallment> schedule = financingCase.generateSchedule(firstDueDate);
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
+
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("caseId", caseId);
+                payload.put("mandateId", mandateId);
+                payload.put("totalSaleMinor", savedCase.getTotalSaleMinor());
+                payload.put("currency", savedCase.getCurrency());
+                payload.put("installmentCount", schedule.size());
+                payload.put("firstDueDate", firstDueDate.toString());
+
+                emitConfirmedEvent(
+                    "evt.msf.murabaha.schedule-generated.v1",
+                    caseId,
+                    mandateId,
+                    validTraceparent,
+                    payload
+                );
+                emitAuditEvent(
+                    caseId, mandateId, actorId, "AGENT", "GENERATE_SCHEDULE",
+                    "ALLOWED", savedCase.getShariaRuleVersion(), fapiInteractionId, validTraceparent
+                );
+                return savedCase;
+            }
+        );
+    }
+
+    @Transactional
+    public InstallmentPaymentResult payInstallment(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String actorId,
+        String caseId,
+        int installmentNumber,
+        int daysLate
+    ) {
+        String validTraceparent = resolveTraceparent(traceparent);
+        String fp = IdempotencyStore.fingerprint(
+            "pay:" + actorId + "|" + caseId + "|" + installmentNumber + "|" + daysLate
+        );
+        return idempotencyStore.executeScoped(
+            "murabaha:pay:" + actorId,
+            idempotencyKey,
+            fp,
+            InstallmentPaymentResult.class,
+            () -> {
+                MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
+                AgentMandate mandate = mandateRepository.findById(financingCase.getMandateId())
+                    .orElseThrow(() -> new MandateViolationException("Mandate not found: " + financingCase.getMandateId()));
+                assertAuthorizedCustomerOrSigner(financingCase, mandate, actorId, "pay instalment");
+
+                Instant now = clock.instant();
+                MurabahaFinancingCase.PaidInstallmentOutcome paid = financingCase.payInstallment(
+                    installmentNumber,
+                    daysLate,
+                    now
+                );
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
+                String paymentId = "pay-" + UUID.randomUUID().toString().substring(0, 12);
+                if (repaymentLedger != null) {
+                    repaymentLedger.recordPayment(
+                        paymentId,
+                        caseId,
+                        savedCase.getCustomerId(),
+                        installmentNumber,
+                        paid.amountDueMinor(),
+                        paid.amountPaidMinor(),
+                        daysLate,
+                        paid.lateChargeMinor(),
+                        paid.charityDonationMinor(),
+                        0L,
+                        0L,
+                        savedCase.getCurrency(),
+                        idempotencyKey,
+                        now
+                    );
+                }
+
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("paymentId", paymentId);
+                payload.put("caseId", caseId);
+                payload.put("mandateId", savedCase.getMandateId());
+                payload.put("installmentNumber", installmentNumber);
+                payload.put("amountDueMinor", paid.amountDueMinor());
+                payload.put("amountPaidMinor", paid.amountPaidMinor());
+                payload.put("charityDonationMinor", paid.charityDonationMinor());
+                payload.put("servicerIncomeMinor", 0L);
+                payload.put("interestAccruedMinor", 0L);
+                payload.put("outstandingBalanceMinor", savedCase.getOutstandingBalanceMinor());
+                payload.put("currency", savedCase.getCurrency());
+                payload.put("paidAt", now.toString());
+
+                emitConfirmedEvent(
+                    "evt.msf.murabaha.instalment-paid.v1",
+                    caseId,
+                    savedCase.getMandateId(),
+                    validTraceparent,
+                    payload
+                );
+                emitAuditEvent(
+                    caseId,
+                    savedCase.getMandateId(),
+                    actorId,
+                    "CUSTOMER",
+                    "REPAY_INSTALMENT",
+                    paid.charityDonationMinor() > 0L ? "CHARITY_SEGREGATED" : "PAID",
+                    savedCase.getShariaRuleVersion(),
+                    fapiInteractionId,
+                    validTraceparent
+                );
+
+                return new InstallmentPaymentResult(
+                    caseId,
+                    paymentId,
+                    installmentNumber,
+                    savedCase.getStatus(),
+                    paid.amountDueMinor(),
+                    paid.amountPaidMinor(),
+                    daysLate,
+                    paid.lateChargeMinor(),
+                    paid.charityDonationMinor(),
+                    0L,
+                    0L,
+                    savedCase.getOutstandingBalanceMinor(),
+                    savedCase.getCurrency(),
+                    now
+                );
+            }
+        );
+    }
+
+    @Transactional
+    public EarlySettlementResult settleEarly(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String actorId,
+        String caseId,
+        String ruleVersion
+    ) {
+        String validTraceparent = resolveTraceparent(traceparent);
+        String effectiveRule = (ruleVersion == null || ruleVersion.isBlank()) ? "SB-MUR-2026.1" : ruleVersion;
+        String fp = IdempotencyStore.fingerprint(
+            "settle:" + actorId + "|" + caseId + "|" + effectiveRule
+        );
+        return idempotencyStore.executeScoped(
+            "murabaha:settle:" + actorId,
+            idempotencyKey,
+            fp,
+            EarlySettlementResult.class,
+            () -> {
+                MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
+                AgentMandate mandate = mandateRepository.findById(financingCase.getMandateId())
+                    .orElseThrow(() -> new MandateViolationException("Mandate not found: " + financingCase.getMandateId()));
+                assertAuthorizedCustomerOrSigner(financingCase, mandate, actorId, "settle case");
+
+                Instant now = clock.instant();
+                long settlementAmountMinor = financingCase.settleEarly(ruleCatalog, effectiveRule, now);
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
+
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("caseId", caseId);
+                payload.put("mandateId", savedCase.getMandateId());
+                payload.put("settlementAmountMinor", settlementAmountMinor);
+                payload.put("earlySettlementPenaltyMinor", 0L);
+                payload.put("outstandingBalanceMinor", 0L);
+                payload.put("currency", savedCase.getCurrency());
+                payload.put("settledAt", now.toString());
+
+                emitConfirmedEvent(
+                    "evt.msf.murabaha.case-settled.v1",
+                    caseId,
+                    savedCase.getMandateId(),
+                    validTraceparent,
+                    payload
+                );
+                emitAuditEvent(
+                    caseId,
+                    savedCase.getMandateId(),
+                    actorId,
+                    "CUSTOMER",
+                    "EARLY_SETTLEMENT",
+                    "SETTLED",
+                    savedCase.getShariaRuleVersion(),
+                    fapiInteractionId,
+                    validTraceparent
+                );
+
+                return new EarlySettlementResult(
+                    caseId,
+                    savedCase.getStatus(),
+                    settlementAmountMinor,
+                    0L,
+                    0L,
+                    savedCase.getCurrency(),
+                    now
+                );
+            }
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public MurabahaFinancingCase getCase(String caseId, String principalId, boolean shariaAuditor) {
+        return getCase(caseId, principalId, shariaAuditor, false);
+    }
+
+    @Transactional(readOnly = true)
+    public MurabahaFinancingCase getCase(
+        String caseId,
+        String principalId,
+        boolean shariaAuditor,
+        boolean msfCustomer
+    ) {
+        MurabahaFinancingCase financingCase = caseRepository.findById(caseId)
+            .orElseThrow(() -> new MurabahaCaseNotFoundException("Murabaha case not found: " + caseId));
+        if (shariaAuditor) {
+            return financingCase;
+        }
+        AgentMandate mandate = mandateRepository.findById(financingCase.getMandateId())
+            .orElseThrow(() -> new MandateViolationException("Mandate not found: " + financingCase.getMandateId()));
+        boolean isOwnerAgent = Objects.equals(principalId, mandate.getAgentId());
+        boolean isSigner = financingCase.getHumanSignerId() != null
+            && Objects.equals(principalId, financingCase.getHumanSignerId());
+        boolean isCustomer = msfCustomer && Objects.equals(principalId, financingCase.getCustomerId());
+        if (!isOwnerAgent && !isSigner && !isCustomer) {
+            throw new MandateViolationException("Caller is not authorized to access case: " + caseId);
+        }
+        return financingCase;
+    }
+
+    @Transactional(readOnly = true)
+    public List<MurabahaOutboxEvent> getOutboxEvents(String caseId, String principalId, boolean shariaAuditor) {
+        return getOutboxEvents(caseId, principalId, shariaAuditor, false);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MurabahaOutboxEvent> getOutboxEvents(
+        String caseId,
+        String principalId,
+        boolean shariaAuditor,
+        boolean msfCustomer
+    ) {
+        if (caseId != null && !caseId.isBlank()) {
+            getCase(caseId, principalId, shariaAuditor, msfCustomer);
+            return outboxPublisher.findByCaseId(caseId);
+        }
+        if (shariaAuditor) {
+            return outboxPublisher.findAll();
+        }
+        List<String> ownedMandates = mandateRepository.findMandateIdsByAgentId(principalId);
+        return outboxPublisher.findByMandateIds(ownedMandates);
+    }
+
+    public record InstallmentPaymentResult(
+        String caseId,
+        String paymentId,
+        int installmentNumber,
+        MurabahaCaseStatus status,
+        long amountDueMinor,
+        long amountPaidMinor,
+        int daysLate,
+        long lateChargeMinor,
+        long charityDonationMinor,
+        long servicerIncomeMinor,
+        long interestAccruedMinor,
+        long outstandingBalanceMinor,
+        String currency,
+        Instant paidAt
+    ) {}
+
+    public record EarlySettlementResult(
+        String caseId,
+        MurabahaCaseStatus status,
+        long settlementAmountMinor,
+        long earlySettlementPenaltyMinor,
+        long outstandingBalanceMinor,
+        String currency,
+        Instant settledAt
+    ) {}
+
+    private AgentMandate findMandateOrThrowNotFound(String mandateId) {
+        return mandateRepository.findById(mandateId)
+            .orElseThrow(() -> new MurabahaCaseNotFoundException("Mandate not found: " + mandateId));
+    }
+
+    private MurabahaFinancingCase requireCaseForUpdate(String caseId) {
+        return caseRepository.findByIdForUpdate(caseId)
+            .orElseThrow(() -> new MurabahaCaseNotFoundException("Murabaha case not found: " + caseId));
+    }
+
+    private AgentMandate requireOwnedMandateForUpdate(String mandateId, String actorId) {
+        AgentMandate mandate = mandateRepository.findByIdForUpdate(mandateId)
+            .orElseThrow(() -> new MandateViolationException("Mandate not found: " + mandateId));
+        if (!Objects.equals(actorId, mandate.getAgentId())) {
+            throw new MandateViolationException("Caller principal does not own mandate: " + mandateId);
+        }
+        return mandate;
+    }
+
+    private AgentMandate requireCaseMandateForUpdate(
+        MurabahaFinancingCase financingCase,
+        String mandateId,
+        String actorId
+    ) {
+        if (!Objects.equals(financingCase.getMandateId(), mandateId)) {
+            throw new MandateViolationException(
+                "Case " + financingCase.getCaseId() + " does not belong to mandate: " + mandateId
+            );
+        }
+        return requireOwnedMandateForUpdate(mandateId, actorId);
+    }
+
+    private void assertAuthorizedCustomerOrSigner(
+        MurabahaFinancingCase financingCase,
+        AgentMandate mandate,
+        String actorId,
+        String action
+    ) {
+        if (Objects.equals(actorId, mandate.getAgentId())) {
+            throw new MandateViolationException(
+                "Originating agent cannot " + action + ": " + financingCase.getCaseId()
+            );
+        }
+        if (!financingCase.isHumanSignatureRecorded()) {
+            throw new MurabahaStateConflictException(
+                "hitl_signature_required",
+                "Cannot " + action + " before human signature is recorded for case: " + financingCase.getCaseId()
+            );
+        }
+        boolean isCaseCustomer = Objects.equals(actorId, financingCase.getCustomerId());
+        boolean isCaseSigner = financingCase.getHumanSignerId() != null
+            && Objects.equals(actorId, financingCase.getHumanSignerId());
+        if (!isCaseCustomer && !isCaseSigner) {
+            throw new MandateViolationException(
+                "Caller is not authorized to " + action + " case: " + financingCase.getCaseId()
+            );
+        }
+    }
+
+    private void emitAuditEvent(
+        String caseId,
+        String mandateId,
+        String actorId,
+        String actorType,
+        String decisionStage,
+        String outcome,
+        String shariaRuleVersion,
+        String fapiInteractionId,
+        String traceparent
+    ) {
+        Map<String, Object> auditPayload = new LinkedHashMap<>();
+        auditPayload.put("caseId", caseId);
+        auditPayload.put("mandateId", mandateId);
+        auditPayload.put("actorId", actorId);
+        auditPayload.put("actorType", actorType);
+        auditPayload.put("decisionStage", decisionStage);
+        auditPayload.put("outcome", outcome);
+        auditPayload.put("shariaRuleVersion", shariaRuleVersion);
+        auditPayload.put("fapiInteractionId", fapiInteractionId);
+        auditPayload.put("occurredAt", clock.instant().toString());
+        emitConfirmedEvent("evt.msf.murabaha.audit.v1", caseId, mandateId, traceparent, auditPayload);
+    }
+
+    private void emitConfirmedEvent(
+        String ceType,
+        String partitionKey,
+        String mandateId,
+        String traceparent,
+        Map<String, Object> payload
+    ) {
+        String payloadJson;
+        try {
+            payloadJson = objectMapper.writeValueAsString(payload);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize event payload", ex);
+        }
+        MurabahaOutboxEvent event = new MurabahaOutboxEvent(
+            UUID.randomUUID().toString(),
+            ceType,
+            CLOUD_EVENTS_SPEC,
+            CLOUD_EVENTS_SOURCE,
+            clock.instant(),
+            traceparent,
+            mandateId,
+            TOPIC_ISLAMIC_EVENTS,
+            partitionKey,
+            payloadJson,
+            null
+        );
+        outboxPublisher.publish(event);
+    }
+
+    public static String resolveTraceparent(String candidate) {
+        if (candidate == null || candidate.isBlank()) {
+            return String.format(
+                "00-%016x%016x-%016x-01",
+                nonZeroRandomLong(),
+                nonZeroRandomLong(),
+                nonZeroRandomLong()
+            );
+        }
+        if (!NON_ZERO_TRACEPARENT.matcher(candidate).matches()) {
+            throw new IllegalArgumentException("Invalid W3C traceparent header");
+        }
+        return candidate;
+    }
+
+    private static long nonZeroRandomLong() {
+        long value;
+        do {
+            value = SECURE_RANDOM.nextLong();
+        } while (value == 0L);
+        return value;
+    }
+}

@@ -1,0 +1,249 @@
+asyncapi: "3.0.0"
+info:
+  title: MasruFi Loan Lifecycle and Waterfall Events
+  version: "1.0.0"
+  description: |
+    Bounded-context CloudEvents 1.0 outbox stream for Qard Hassan loan lifecycle and payment
+    allocation waterfall events (`MSF-5` / `MSF-9`) published onto `amanahfi.islamic.events`
+    with W3C `traceparent` continuity and AAOIFI Standard No. 3 charity segregation.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+defaultContentType: application/json
+channels:
+  amanahfiIslamicEvents:
+    address: amanahfi.islamic.events
+    description: Primary MSF-family Islamic finance domain event and audit channel.
+    messages:
+      loanCreated:
+        $ref: "#/components/messages/LoanCreatedEvent"
+      loanRepaymentProcessed:
+        $ref: "#/components/messages/LoanRepaymentProcessedEvent"
+      loanWaterfallAllocated:
+        $ref: "#/components/messages/LoanWaterfallAllocatedEvent"
+operations:
+  publishLoanEvents:
+    action: send
+    channel:
+      $ref: "#/components/channels/amanahfiIslamicEvents"
+    summary: Publish loan lifecycle and waterfall allocation events via transactional outbox
+    messages:
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/loanCreated"
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/loanRepaymentProcessed"
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/loanWaterfallAllocated"
+components:
+  schemas:
+    CloudEventsHeaders:
+      type: object
+      additionalProperties: false
+      required:
+        - ce_id
+        - ce_type
+        - ce_specversion
+        - ce_source
+        - ce_time
+        - traceparent
+        - mandateid
+      properties:
+        ce_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        ce_type:
+          type: string
+          enum:
+            - evt.msf.loan.created.v1
+            - evt.msf.loan.repayment-processed.v1
+            - evt.msf.loan.waterfall-allocated.v1
+        ce_specversion:
+          type: string
+          const: "1.0"
+        ce_source:
+          type: string
+          const: "urn:masrufi:msf:loans"
+        ce_time:
+          type: string
+          format: date-time
+        traceparent:
+          type: string
+          pattern: "^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$"
+        mandateid:
+          type: string
+          minLength: 1
+          maxLength: 64
+    LoanCreatedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - loanId
+        - lenderId
+        - borrowerId
+        - principalAmount
+        - currency
+        - repaymentDate
+        - status
+        - occurredAt
+      properties:
+        loanId:
+          type: string
+          minLength: 1
+        lenderId:
+          type: string
+          minLength: 1
+        borrowerId:
+          type: string
+          minLength: 1
+        principalAmount:
+          type: number
+          exclusiveMinimum: 0
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        repaymentDate:
+          type: string
+          format: date
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - PAID_OFF
+            - OVERPAID_WITH_HIBA
+        occurredAt:
+          type: string
+          format: date-time
+    LoanRepaymentProcessedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - paymentId
+        - loanId
+        - payerId
+        - amount
+        - currency
+        - principalApplied
+        - voluntaryHiba
+        - remainingBalance
+        - occurredAt
+      properties:
+        paymentId:
+          type: string
+          minLength: 1
+        loanId:
+          type: string
+          minLength: 1
+        payerId:
+          type: string
+          minLength: 1
+        amount:
+          type: number
+          exclusiveMinimum: 0
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        principalApplied:
+          type: number
+          minimum: 0
+        voluntaryHiba:
+          type: number
+          minimum: 0
+        remainingBalance:
+          type: number
+        occurredAt:
+          type: string
+          format: date-time
+    LoanWaterfallAllocatedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - allocationId
+        - loanId
+        - payerId
+        - accountMode
+        - paymentAmount
+        - currency
+        - feesApplied
+        - charityAmountRouted
+        - charityRouted
+        - interestApplied
+        - principalApplied
+        - unappliedExcess
+        - totalRemainingBalance
+        - partialPayment
+        - tilaCompliant
+        - respaCompliant
+        - fdcpaCompliant
+        - occurredAt
+      properties:
+        allocationId:
+          type: string
+          minLength: 1
+        loanId:
+          type: string
+          minLength: 1
+        payerId:
+          type: string
+          minLength: 1
+        accountMode:
+          type: string
+          enum:
+            - CONVENTIONAL_BANKING
+            - SHARIA_ZERO_RIBA
+        paymentAmount:
+          type: number
+          exclusiveMinimum: 0
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        feesApplied:
+          type: number
+          minimum: 0
+        charityAmountRouted:
+          type: number
+          minimum: 0
+        charityRouted:
+          type: boolean
+        interestApplied:
+          type: number
+          minimum: 0
+        principalApplied:
+          type: number
+          minimum: 0
+        unappliedExcess:
+          type: number
+          minimum: 0
+        totalRemainingBalance:
+          type: number
+          minimum: 0
+        partialPayment:
+          type: boolean
+        tilaCompliant:
+          type: boolean
+        respaCompliant:
+          type: boolean
+        fdcpaCompliant:
+          type: boolean
+        occurredAt:
+          type: string
+          format: date-time
+  messages:
+    LoanCreatedEvent:
+      name: evt.msf.loan.created.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/LoanCreatedPayload"
+    LoanRepaymentProcessedEvent:
+      name: evt.msf.loan.repayment-processed.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/LoanRepaymentProcessedPayload"
+    LoanWaterfallAllocatedEvent:
+      name: evt.msf.loan.waterfall-allocated.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/LoanWaterfallAllocatedPayload"

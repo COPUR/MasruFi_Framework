@@ -73,4 +73,31 @@ class IstisnaContractTest {
             new IstisnaContract("bank-xyz", "tech-co-123", asset, new Money(new BigDecimal("300000"), "USDC"), milestones, compensation); // Total price is 300000
         });
     }
+
+    @Test
+    void shouldExposeContractMilestoneAndCompensationDetails() {
+        IstisnaContract empty = new IstisnaContract();
+        assertNotNull(empty.getId());
+        assertNull(new IstisnaContract.Asset().getName());
+        assertNull(new IstisnaContract.PaymentMilestone().getMilestone());
+        assertNull(new IstisnaContract.Compensation().getType());
+
+        LocalDate deliveryDate = LocalDate.now().plusYears(1);
+        IstisnaContract.Asset asset = new IstisnaContract.Asset("DeFi Platform", "Detailed specifications", deliveryDate);
+        IstisnaContract.PaymentMilestone m1 = new IstisnaContract.PaymentMilestone("Milestone 1", new Money(new BigDecimal("300000"), "USDC"), IstisnaContract.PaymentMilestone.Status.PENDING);
+        IstisnaContract.Compensation compensation = new IstisnaContract.Compensation("Revenue Sharing", new BigDecimal("15"), 5);
+        IstisnaContract contract = new IstisnaContract("bank-xyz", "tech-co-123", asset, new Money(new BigDecimal("300000"), "USDC"), List.of(m1), compensation);
+
+        assertEquals("bank-xyz", contract.getPurchaserId());
+        assertEquals("tech-co-123", contract.getManufacturerId());
+        assertEquals("DeFi Platform", contract.getAssetToManufacture().getName());
+        assertEquals("Detailed specifications", contract.getAssetToManufacture().getSpecifications());
+        assertEquals(deliveryDate, contract.getAssetToManufacture().getDeliveryDate());
+        assertEquals(new Money(new BigDecimal("300000"), "USDC"), contract.getTotalPrice());
+        assertEquals("Milestone 1", m1.getMilestone());
+        assertEquals(IstisnaContract.PaymentMilestone.Status.PENDING, m1.getStatus());
+        assertEquals("Revenue Sharing", contract.getCompensation().getType());
+        assertEquals(new BigDecimal("15"), contract.getCompensation().getPercentage());
+        assertEquals(5, contract.getCompensation().getDurationInYears());
+    }
 }

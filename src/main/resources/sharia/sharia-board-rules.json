@@ -1,0 +1,46 @@
+{
+  "catalogId": "msf-sharia-board-catalog",
+  "rules": [
+    {
+      "ruleVersion": "SB-MUR-2026.1",
+      "contractType": "MURABAHA",
+      "boardApprovalStatus": "APPROVED",
+      "approvedBy": "MasruFi-Sharia-Supervisory-Board",
+      "effectiveFrom": "2026-01-01T00:00:00Z",
+      "maxMarkupBps": 2500,
+      "allowedAssetCategories": [
+        "COMMODITY",
+        "EQUIPMENT",
+        "REAL_ESTATE",
+        "VEHICLE"
+      ],
+      "prohibitedKeywords": [
+        "ALCOHOL",
+        "CRYPTO_MARGIN",
+        "GAMBLING",
+        "SPECULATIVE_DERIVATIVE",
+        "TOBACCO"
+      ],
+      "requireSupplierOwnershipBeforeSale": true,
+      "requireFixedNonCompoundingPrice": true,
+      "requireHumanSignature": true
+    },
+    {
+      "ruleVersion": "SB-MUR-2025.0-DRAFT",
+      "contractType": "MURABAHA",
+      "boardApprovalStatus": "DRAFT",
+      "approvedBy": "UNAPPROVED",
+      "effectiveFrom": "2025-01-01T00:00:00Z",
+      "maxMarkupBps": 2000,
+      "allowedAssetCategories": [
+        "COMMODITY"
+      ],
+      "prohibitedKeywords": [
+        "GAMBLING"
+      ],
+      "requireSupplierOwnershipBeforeSale": true,
+      "requireFixedNonCompoundingPrice": true,
+      "requireHumanSignature": true
+    }
+  ]
+}

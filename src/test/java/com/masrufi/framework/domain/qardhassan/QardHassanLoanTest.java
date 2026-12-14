@@ -56,4 +56,28 @@ class QardHassanLoanTest {
             loan.repay(new Money(new BigDecimal("0.5"), "BTC"));
         });
     }
+
+    @Test
+    void shouldRejectNonPositiveRepaymentAndExposeDomainFields() {
+        QardHassanLoan.Asset emptyAsset = new QardHassanLoan.Asset();
+        assertNull(emptyAsset.getType());
+
+        QardHassanLoan emptyLoan = new QardHassanLoan();
+        assertNotNull(emptyLoan.getId());
+
+        QardHassanLoan.Asset asset = new QardHassanLoan.Asset("Cryptocurrency", "ETH", new BigDecimal("1.0"));
+        LocalDate dueDate = LocalDate.now().plusMonths(3);
+        QardHassanLoan loan = new QardHassanLoan("bank-xyz", "student-007", asset,
+                new Money(new BigDecimal("1.0"), "ETH"), dueDate, "Educational course fees");
+
+        assertThrows(IllegalArgumentException.class, () -> loan.repay(Money.ofZero("ETH")));
+        assertEquals("bank-xyz", loan.getLenderId());
+        assertEquals("student-007", loan.getBorrowerId());
+        assertEquals("Cryptocurrency", loan.getAsset().getType());
+        assertEquals("ETH", loan.getAsset().getTicker());
+        assertEquals(new BigDecimal("1.0"), loan.getAsset().getQuantity());
+        assertEquals(Money.ofZero("ETH"), loan.getAmountRepaid());
+        assertEquals(dueDate, loan.getRepaymentDate());
+        assertEquals("Educational course fees", loan.getPurpose());
+    }
 }

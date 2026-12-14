@@ -52,6 +52,7 @@ public class QardHassanLoan {
         if (principalAmount == null || principalAmount.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("Principal amount must be positive.");
         }
+        this.id = UUID.randomUUID().toString();
         this.lenderId = lenderId;
         this.borrowerId = borrowerId;
         this.asset = asset;
@@ -73,6 +74,34 @@ public class QardHassanLoan {
 
     public Money getRemainingBalance() {
         return principalAmount.subtract(amountRepaid);
+    }
+
+    public void assertZeroRibaWaterfallEligibility(Money accruedInterestDue, Money principalDue) {
+        if (accruedInterestDue != null && accruedInterestDue.getAmount().compareTo(BigDecimal.ZERO) > 0) {
+            throw new IllegalArgumentException(
+                "Qard Hassan loans strictly prohibit accrued interest; accruedInterestDue must be zero."
+            );
+        }
+        String loanCurrency = this.principalAmount.getCurrency();
+        if (accruedInterestDue != null && !loanCurrency.equals(accruedInterestDue.getCurrency())) {
+            throw new IllegalArgumentException(
+                "Interest currency " + accruedInterestDue.getCurrency() + " does not match loan currency " + loanCurrency + "."
+            );
+        }
+        if (principalDue != null) {
+            if (!loanCurrency.equals(principalDue.getCurrency())) {
+                throw new IllegalArgumentException(
+                    "Principal due currency " + principalDue.getCurrency() + " does not match loan currency " + loanCurrency + "."
+                );
+            }
+            BigDecimal maxAllowedPrincipalDue = getRemainingBalance().getAmount().max(BigDecimal.ZERO);
+            if (principalDue.getAmount().compareTo(maxAllowedPrincipalDue) > 0) {
+                throw new IllegalArgumentException(
+                    "principalDue (" + principalDue.getAmount() + ") exceeds remaining loan balance ("
+                        + maxAllowedPrincipalDue + ")."
+                );
+            }
+        }
     }
 
     // Getters

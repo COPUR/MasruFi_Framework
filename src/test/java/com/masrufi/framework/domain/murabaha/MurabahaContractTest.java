@@ -56,4 +56,27 @@ class MurabahaContractTest {
             new MurabahaContract("cust-123", asset, costPrice, markup, 12);
         });
     }
+
+    @Test
+    void shouldExposeContractAndAssetDetails() {
+        MurabahaContract empty = new MurabahaContract();
+        assertNotNull(empty.getId());
+        MurabahaContract.Asset emptyAsset = new MurabahaContract.Asset();
+        assertNull(emptyAsset.getTicker());
+
+        MurabahaContract.Asset asset = new MurabahaContract.Asset("Cryptocurrency", "Bitcoin", "BTC", 1);
+        Money costPrice = new Money(new BigDecimal("50000"), "USDC");
+        Money markup = new Money(new BigDecimal("5000"), "USDC");
+        MurabahaContract contract = new MurabahaContract("cust-123", asset, costPrice, markup, 12);
+
+        assertEquals("cust-123", contract.getCustomerId());
+        assertEquals("Cryptocurrency", contract.getAsset().getType());
+        assertEquals("Bitcoin", contract.getAsset().getName());
+        assertEquals("BTC", contract.getAsset().getTicker());
+        assertEquals(1, contract.getAsset().getQuantity());
+        assertEquals(costPrice, contract.getCostPrice());
+        assertEquals(markup, contract.getMarkup());
+        assertEquals(12, contract.getNumberOfInstallments());
+        assertEquals(MurabahaContract.Status.ACTIVE, contract.getStatus());
+    }
 }

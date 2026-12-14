@@ -99,4 +99,22 @@ class MoneyTest {
         Money m2 = new Money(new BigDecimal("100.00"), "EUR");
         assertNotEquals(m1, m2);
     }
+
+    @Test
+    void shouldSupportHashCodeToStringIdentityEqualsAndNoArgConstructor() {
+        Money empty = new Money();
+        assertNull(empty.getAmount());
+        assertNull(empty.getCurrency());
+
+        Money m1 = new Money(new BigDecimal("100.00"), "USD");
+        Money m2 = new Money(new BigDecimal("100.0"), "USD");
+        assertEquals(m1, m1);
+        assertEquals(m1, m2);
+        assertEquals(m1.hashCode(), m2.hashCode());
+        assertNotEquals(m1, null);
+        assertNotEquals(m1, "100.00 USD");
+        assertEquals("100.00 USD", m1.toString());
+        assertThrows(NullPointerException.class, () -> new Money(null, "USD"));
+        assertThrows(NullPointerException.class, () -> new Money(BigDecimal.ONE, null));
+    }
 }

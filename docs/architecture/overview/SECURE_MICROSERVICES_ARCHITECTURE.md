@@ -506,7 +506,7 @@ metadata:
   namespace: banking-system
 type: Opaque
 data:
-  password: QmFua2luZ0BLZXljbG9ha0FkbWluMjAyNA== # Banking@KeycloakAdmin2024
+  password: <base64-encoded-value>  # set from a secret manager; do not commit real values
 ---
 apiVersion: v1
 kind: Secret
@@ -516,7 +516,7 @@ metadata:
 type: Opaque
 data:
   username: cG9zdGdyZXM= # postgres
-  password: QmFua2luZ0BQb3N0Z3JlczIwMjQ= # Banking@Postgres2024
+  password: <base64-encoded-value>  # set from a secret manager; do not commit real values
 ```
 
 ### **2. Istio Service Mesh Configuration**
@@ -1060,8 +1060,8 @@ metadata:
   namespace: banking-system
 type: Opaque
 data:
-  client-secret: YmFua2luZy13ZWItc2VjcmV0LTIwMjQ= # banking-web-secret-2024
-  cookie-secret: YmFua2luZ09BdXRoMlByb3h5Q29va2llU2VjcmV0MjAyNA== # Random 32-byte secret
+  client-secret: <base64-encoded-value>  # set from a secret manager; do not commit real values
+  cookie-secret: <base64-encoded-value>  # set from a secret manager; do not commit real values
 ```
 
 ### **4. Envoy Sidecar Configuration**

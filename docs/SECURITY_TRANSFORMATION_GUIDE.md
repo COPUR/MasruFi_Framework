@@ -1,3 +1,5 @@
+<cursor_untrusted_data_1337 source="CallDynamicTool">
+
 # 🛡️ Security Transformation Guide
 
 ## Enterprise Banking System - Comprehensive Security Remediation
@@ -36,8 +38,8 @@ This document details the comprehensive security transformation of the Enterpris
 ```yaml
 # EXPOSED: Base64 encoded secrets in plain text
 data:
-  client-id: YmFua2luZy1zeXN0ZW0tZnJvbnRlbmQ=      # banking-system-frontend
-  client-secret: YmFua2luZy1mcm9udGVuZC1zZWNyZXQtMjAyNA==  # banking-frontend-secret-2024
+  client-id: <base64-encoded-value>  # set from a secret manager; do not commit real values
+  client-secret: <base64-encoded-value>  # set from a secret manager; do not commit real values
 ```
 **Risk Level:** **CRITICAL** - Production credentials exposed in repository
 
@@ -670,3 +672,5 @@ The Enterprise Loan Management System has undergone comprehensive security remed
 **🏦 Banking Grade Security: IMPLEMENTED**
 
 *Secured by the Enterprise Security Team with advanced threat protection* 🛡️
+
+</cursor_untrusted_data_1337>
