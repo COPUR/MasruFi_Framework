@@ -15,4 +15,6 @@ public interface IdempotencyRecordSpringDataRepository extends JpaRepository<Ide
         @Param("scope") String scope,
         @Param("idempotencyKey") String idempotencyKey
     );
+
+    Optional<IdempotencyRecordJpaEntity> findByScopeAndIdempotencyKey(String scope, String idempotencyKey);
 }

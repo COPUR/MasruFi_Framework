@@ -1,7 +1,10 @@
 package com.masrufi.framework.application.service;
 
+import com.masrufi.framework.application.idempotency.FinancialIdempotencyService;
+import com.masrufi.framework.application.idempotency.IdempotencyProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +29,7 @@ public class PaymentService {
     private static final Logger LOGGER = LoggerFactory.getLogger(PaymentService.class);
 
     private final LoanService loanService;
+    private final FinancialIdempotencyService financialIdempotencyService;
     private final Clock clock;
 
     private final ConcurrentHashMap<String, PaymentReceipt> receiptsByIdempotencyKey = new ConcurrentHashMap<>();
@@ -34,11 +38,49 @@ public class PaymentService {
     private final ConcurrentHashMap<String, Object> idempotencyLocks = new ConcurrentHashMap<>();
 
     @Autowired
+    public PaymentService(
+            LoanService loanService,
+            ObjectProvider<FinancialIdempotencyService> idempotencyServiceProvider,
+            ObjectProvider<IdempotencyProperties> idempotencyPropertiesProvider,
+            ObjectProvider<Clock> clockProvider
+    ) {
+        this(
+                loanService,
+                requireDurableIfConfigured(
+                        idempotencyServiceProvider != null ? idempotencyServiceProvider.getIfAvailable() : null,
+                        idempotencyPropertiesProvider != null
+                                ? idempotencyPropertiesProvider.getIfAvailable(IdempotencyProperties::new)
+                                : new IdempotencyProperties()
+                ),
+                clockProvider != null ? clockProvider.getIfAvailable(Clock::systemUTC) : Clock.systemUTC()
+        );
+    }
+
+    private static FinancialIdempotencyService requireDurableIfConfigured(
+            FinancialIdempotencyService service,
+            IdempotencyProperties properties
+    ) {
+        if (properties.isRequireDurableStore() && service == null) {
+            throw new IllegalStateException(
+                    "masrufi.idempotency.require-durable-store=true requires FinancialIdempotencyService bean"
+            );
+        }
+        return service;
+    }
+
     public PaymentService(LoanService loanService) {
-        this(loanService, Clock.systemUTC());
+        this(loanService, (FinancialIdempotencyService) null, Clock.systemUTC());
     }
 
     PaymentService(LoanService loanService, Clock clock) {
+        this(loanService, (FinancialIdempotencyService) null, clock);
+    }
+
+    PaymentService(
+            LoanService loanService,
+            FinancialIdempotencyService financialIdempotencyService,
+            Clock clock
+    ) {
         if (loanService == null) {
             throw new IllegalArgumentException("loanService must not be null");
         }
@@ -46,6 +88,7 @@ public class PaymentService {
             throw new IllegalArgumentException("clock must not be null");
         }
         this.loanService = loanService;
+        this.financialIdempotencyService = financialIdempotencyService;
         this.clock = clock;
     }
 
@@ -60,6 +103,24 @@ public class PaymentService {
         String payerId = LoanService.requireNonBlank(command.payerId(), "payerId");
         if (command.amount() == null || command.amount().getAmount().compareTo(BigDecimal.ZERO) <= 0) {
             throw new PaymentValidationException("Payment amount must be strictly positive.");
+        }
+
+        if (financialIdempotencyService != null) {
+            String fp = FinancialIdempotencyService.fingerprint(
+                    "payment:process:" + loanId + "|" + payerId + "|"
+                            + command.amount().getAmount().stripTrailingZeros().toPlainString()
+                            + "|" + command.amount().getCurrency()
+            );
+            PaymentReceipt durableReceipt = financialIdempotencyService.executeFinancialOperation(
+                    "payment:process",
+                    payerId,
+                    idempotencyKey,
+                    fp,
+                    PaymentReceipt.class,
+                    () -> executeRepaymentInternal(command, privilegedRole, fapiId, idempotencyKey, loanId, payerId)
+            );
+            indexReceiptIfAbsent(idempotencyKey, loanId, durableReceipt);
+            return durableReceipt;
         }
 
         Object lock = idempotencyLocks.computeIfAbsent(idempotencyKey, key -> new Object());
@@ -78,41 +139,64 @@ public class PaymentService {
                 );
             }
 
-            PaymentAllocation allocation = loanService.applyRepayment(
-                    loanId,
-                    payerId,
-                    command.amount(),
-                    privilegedRole,
-                    fapiId
-            );
+            return executeRepaymentInternal(command, privilegedRole, fapiId, idempotencyKey, loanId, payerId);
+        }
+    }
 
-            String normalizedReference = command.paymentReference() == null
-                    ? ""
-                    : command.paymentReference().trim();
+    private PaymentReceipt executeRepaymentInternal(
+            ProcessPaymentCommand command,
+            boolean privilegedRole,
+            String fapiId,
+            String idempotencyKey,
+            String loanId,
+            String payerId
+    ) {
+        PaymentAllocation allocation = loanService.applyRepayment(
+                loanId,
+                payerId,
+                command.amount(),
+                privilegedRole,
+                fapiId
+        );
 
-            PaymentReceipt receipt = new PaymentReceipt(
-                    UUID.randomUUID().toString(),
-                    loanId,
-                    payerId,
-                    command.amount(),
-                    allocation,
-                    idempotencyKey,
-                    fapiId,
-                    normalizedReference,
-                    PaymentReceipt.PaymentStatus.COMPLETED,
-                    Instant.now(clock)
-            );
+        String normalizedReference = command.paymentReference() == null
+                ? ""
+                : command.paymentReference().trim();
 
-            receiptsByIdempotencyKey.put(idempotencyKey, receipt);
-            receiptsByPaymentId.put(receipt.paymentId(), receipt);
+        PaymentReceipt receipt = new PaymentReceipt(
+                UUID.randomUUID().toString(),
+                loanId,
+                payerId,
+                command.amount(),
+                allocation,
+                idempotencyKey,
+                fapiId,
+                normalizedReference,
+                PaymentReceipt.PaymentStatus.COMPLETED,
+                Instant.now(clock)
+        );
+
+        indexReceiptIfAbsent(idempotencyKey, loanId, receipt);
+
+        LOGGER.info("Payment processed paymentId={} loanId={} fapiInteractionId={} currency={}",
+                receipt.paymentId(), loanId, fapiId, command.amount().getCurrency());
+        return receipt;
+    }
+
+    private void indexReceiptIfAbsent(String idempotencyKey, String loanId, PaymentReceipt receipt) {
+        String cacheKey = financialIdempotencyService != null
+                ? scopedCacheKey(receipt.payerId(), idempotencyKey)
+                : idempotencyKey;
+        receiptsByIdempotencyKey.putIfAbsent(cacheKey, receipt);
+        if (receiptsByPaymentId.putIfAbsent(receipt.paymentId(), receipt) == null) {
             receiptsByLoanId
                     .computeIfAbsent(loanId, key -> Collections.synchronizedList(new ArrayList<>()))
                     .add(receipt);
-
-            LOGGER.info("Payment processed paymentId={} loanId={} fapiInteractionId={} currency={}",
-                    receipt.paymentId(), loanId, fapiId, command.amount().getCurrency());
-            return receipt;
         }
+    }
+
+    private static String scopedCacheKey(String payerId, String idempotencyKey) {
+        return FinancialIdempotencyService.scopeFor("payment:process", payerId) + ":" + idempotencyKey;
     }
 
     public Optional<PaymentReceipt> getPaymentById(
@@ -144,7 +228,13 @@ public class PaymentService {
         String normalizedKey = LoanService.requireValidHeader(idempotencyKey, "X-Idempotency-Key");
         String actorId = LoanService.requireNonBlank(requestingActorId, "requestingActorId");
 
-        PaymentReceipt receipt = receiptsByIdempotencyKey.get(normalizedKey);
+        PaymentReceipt receipt = receiptsByIdempotencyKey.get(scopedCacheKey(actorId, normalizedKey));
+        if (receipt == null) {
+            receipt = receiptsByPaymentId.values().stream()
+                    .filter(r -> normalizedKey.equals(r.idempotencyKey()))
+                    .findFirst()
+                    .orElse(null);
+        }
         if (receipt == null) {
             return Optional.empty();
         }

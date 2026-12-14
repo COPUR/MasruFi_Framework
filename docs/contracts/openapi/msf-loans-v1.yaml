@@ -131,6 +131,36 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
   /api/v1/loans/{loanId}/payments:
+    get:
+      operationId: listLoanPayments
+      tags:
+        - Loans
+      summary: Retrieve immutable payment receipt history for a Qard Hassan loan
+      parameters:
+        - $ref: "#/components/parameters/LoanIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/FapiCustomerIpAddress"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Durable repayment history scoped to the authorized caller.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoanPaymentHistoryResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     post:
       operationId: processLoanRepayment
       tags:
@@ -219,6 +249,37 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/loans/idempotency/{operation}/{idempotencyKey}:
+    get:
+      operationId: getLoanIdempotencyStatus
+      tags:
+        - Loans
+      summary: Look up caller-scoped idempotency record metadata for a financial operation
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyOperationPath"
+        - $ref: "#/components/parameters/IdempotencyKeyPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Active non-expired idempotency record owned by the authenticated principal.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdempotencyStatusResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 components:
   securitySchemes:
     bearerAuth:
@@ -238,6 +299,24 @@ components:
         type: string
         minLength: 1
         maxLength: 64
+    IdempotencyOperationPath:
+      name: operation
+      in: path
+      required: true
+      schema:
+        type: string
+        enum:
+          - loan-create
+          - loan-repay
+          - payment-process
+    IdempotencyKeyPath:
+      name: idempotencyKey
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
     BorrowerIdQuery:
       name: borrowerId
       in: query
@@ -518,11 +597,11 @@ components:
         allocation:
           $ref: "#/components/schemas/PaymentAllocationDto"
         idempotencyKey:
-          type: string
+          type: [string, "null"]
         fapiInteractionId:
-          type: string
+          type: [string, "null"]
         paymentReference:
-          type: string
+          type: [string, "null"]
         status:
           type: string
           enum:
@@ -722,3 +801,74 @@ components:
         processedAt:
           type: string
           format: date-time
+    IdempotencyStatusResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - operation
+        - idempotencyKey
+        - requestHash
+        - outcomeStatus
+        - payloadType
+        - createdAt
+        - expiresAt
+      properties:
+        operation:
+          type: string
+        idempotencyKey:
+          type: string
+        requestHash:
+          type: string
+        outcomeStatus:
+          type: integer
+        payloadType:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+    LoanPaymentHistoryResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - loanId
+        - totalPayments
+        - totalAmountPaid
+        - payments
+      properties:
+        loanId:
+          type: string
+        totalPayments:
+          type: integer
+          minimum: 0
+        totalAmountPaid:
+          $ref: "#/components/schemas/MoneyDto"
+        payments:
+          type: array
+          items:
+            $ref: "#/components/schemas/LoanPaymentReceiptResponse"
+    LoanPortfolioResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - borrowerId
+        - totalLoans
+        - totalPrincipal
+        - totalRemainingBalance
+        - loans
+      properties:
+        borrowerId:
+          type: string
+        totalLoans:
+          type: integer
+          minimum: 0
+        totalPrincipal:
+          $ref: "#/components/schemas/MoneyDto"
+        totalRemainingBalance:
+          $ref: "#/components/schemas/MoneyDto"
+        loans:
+          type: array
+          items:
+            $ref: "#/components/schemas/LoanSummaryResponse"

@@ -1,5 +1,6 @@
 package com.masrufi.framework;
 
+import com.masrufi.framework.application.idempotency.IdempotencyProperties;
 import com.masrufi.framework.application.waterfall.PaymentWaterfallProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -7,7 +8,7 @@ import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServic
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 
 @SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
-@EnableConfigurationProperties(PaymentWaterfallProperties.class)
+@EnableConfigurationProperties({PaymentWaterfallProperties.class, IdempotencyProperties.class})
 public class MasrufiFrameworkApplication {
 
     public static void main(String[] args) {

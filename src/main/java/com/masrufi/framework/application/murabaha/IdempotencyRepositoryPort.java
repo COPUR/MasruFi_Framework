@@ -23,6 +23,10 @@ public interface IdempotencyRepositoryPort {
 
     Optional<DurableIdempotencyRecord> findByScopeAndKeyForUpdate(String scope, String idempotencyKey);
 
+    default Optional<DurableIdempotencyRecord> findByScopeAndKey(String scope, String idempotencyKey) {
+        return findByScopeAndKeyForUpdate(scope, idempotencyKey);
+    }
+
     DurableIdempotencyRecord saveAndFlush(DurableIdempotencyRecord record);
 
     void deleteAndFlush(String recordId);
