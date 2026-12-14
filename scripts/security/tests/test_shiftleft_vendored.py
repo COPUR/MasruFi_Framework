@@ -53,6 +53,49 @@ class VendoredShiftLeftContract(unittest.TestCase):
         with self.assertRaises(TypeError):
             S._default_run("echo hi")
 
+    def test_image_scan_raises_on_cyclonedx_failure(self):
+        import tempfile
+        c = S.load_config({"SHIFT_LEFT_IMAGES": "app=.:Dockerfile"})
+
+        def fake_run(cmd, env=None, cwd=None, timeout=None, input=None):
+            if cmd[:2] == ["docker", "build"]:
+                return 0, "", ""
+            if "cyclonedx" in cmd:
+                return 2, "", "cyclonedx failed"
+            if cmd[:2] == ["trivy", "image"]:
+                return 0, json.dumps({"Results": []}), ""
+            return 0, "", ""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(S.ScanError):
+                S.image_scan(ROOT, c, set(), pathlib.Path(tmp) / "sbom", run=fake_run)
+
+    def test_workflow_pinned_no_eval_and_no_inline_pr_sha(self):
+        wf = (ROOT / ".github" / "workflows" / "shift-left-cve.yml").read_text()
+        for line in wf.splitlines():
+            s = line.strip()
+            if s.startswith("uses:") or s.startswith("- uses:"):
+                self.assertRegex(s, r"@[0-9a-f]{40}(\s|$)", f"unpinned action: {s}")
+        self.assertNotIn("${{ github.event.pull_request.", "\n".join(
+            l for l in wf.splitlines() if "env:" not in l and ":" not in l.split("${{")[0]
+        ))
+        self.assertNotIn("if-no-files-found: ignore", wf)
+        inst = (SEC / "install-tools.sh").read_text()
+        self.assertNotIn("eval ", inst)
+
+    def test_baseline_has_expiry_and_expired_baseline_does_not_waive(self):
+        import tempfile
+        doc = json.loads((ROOT / ".security" / "cve-baseline.json").read_text())
+        self.assertIn("expires", doc)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp) / "expired.json"
+            p.write_text(json.dumps({
+                "version": 1,
+                "expires": "2020-01-01T00:00:00+0000",
+                "entries": [{"key": "trivy:x@1|CVE-1", "severity": "CRITICAL"}],
+            }))
+            self.assertEqual(S.load_baseline(p), set())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -207,11 +207,27 @@ def evaluate(findings: list, block, baseline_keys) -> dict:
     return {"verdict": "block" if blocking else "pass", "blocking": blocking, "known": known, "recorded": recorded}
 
 
+def _parse_iso(ts: str):
+    import datetime as dt
+    s = ts.strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    elif re.search(r"[+-]\d{4}$", s):
+        s = s[:-2] + ":" + s[-2:]
+    d = dt.datetime.fromisoformat(s)
+    return d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)
+
+
 def load_baseline(path) -> set:
+    import datetime as dt
     p = pathlib.Path(path)
     if not p.exists():
         return set()
-    return {e["key"] for e in json.loads(p.read_text()).get("entries", [])}
+    doc = json.loads(p.read_text())
+    exp = doc.get("expires")
+    if exp and dt.datetime.now(dt.timezone.utc) > _parse_iso(str(exp)):
+        return set()
+    return {e["key"] for e in doc.get("entries", [])}
 
 
 def write_baseline(path, findings: list, note: str) -> int:
@@ -500,7 +516,10 @@ def image_scan(root, c: dict, baseline: set, out_dir, run=None) -> dict:
         ev = evaluate(fs, c["image_block"], baseline)
         blocking += ev["blocking"]
         sb = out_dir / f"{im['name']}.cdx.json"
-        run([c["bins"]["trivy"], "image", "--quiet", "--format", "cyclonedx", "--output", str(sb), tag], timeout=c["timeout"] * 15)
+        rc, _, err = run([c["bins"]["trivy"], "image", "--quiet", "--format", "cyclonedx", "--output", str(sb), tag], timeout=c["timeout"] * 15)
+        if rc != 0 or not sb.exists():
+            run([c["bins"]["docker"], "image", "rm", "-f", tag], timeout=120)
+            raise ScanError(f"trivy cyclonedx {im['name']} rc={rc}: {mask(err[-300:])}")
         sboms.append(str(sb))
         run([c["bins"]["docker"], "image", "rm", "-f", tag], timeout=120)   # keep runner/Mac disks free
         res.append({"name": im["name"], "critical": _sev_count(fs, "CRITICAL"), "high": _sev_count(fs, "HIGH"),

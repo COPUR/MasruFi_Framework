@@ -22,10 +22,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cache/shift-left
@@ -39,15 +39,20 @@ jobs:
         run: . scripts/security/shift-left-init.sh && python3 scripts/security/shiftleft.py lockscan . | tee shift-left-lockscan.json
       - name: Secrets in the PR commits (gitleaks)
         if: github.event_name == 'pull_request'
-        run: . scripts/security/shift-left-init.sh && python3 scripts/security/shiftleft.py secrets . "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}" | tee shift-left-secrets.json
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: . scripts/security/shift-left-init.sh && python3 scripts/security/shiftleft.py secrets . "${PR_BASE_SHA}..${PR_HEAD_SHA}" | tee shift-left-secrets.json
       - name: 0security diff (foxguard + agent-config, free modes)
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           . scripts/security/shift-left-init.sh
-          base="${{ github.event.pull_request.base.sha }}"; [ -n "$base" ] || base="$(git rev-parse HEAD~1)"
+          base="${PR_BASE_SHA}"; [ -n "$base" ] || base="$(git rev-parse HEAD~1)"
           python3 scripts/security/shiftleft.py zerosec . "$base" | tee shift-left-zerosec.json
       - name: Base images pinned by digest (minimal-base warning)
         run: . scripts/security/shift-left-init.sh && python3 scripts/security/shiftleft.py images . | tee shift-left-images.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: shift-left-reports
@@ -58,8 +63,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cache/shift-left
@@ -69,7 +74,7 @@ jobs:
         run: bash scripts/security/install-tools.sh
       - name: Build, trivy image (new CRITICAL blocks) and CycloneDX SBOM
         run: . scripts/security/shift-left-init.sh && python3 scripts/security/shiftleft.py image-scan . --out sbom | tee shift-left-image-scan.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: shift-left-sbom
@@ -77,4 +82,4 @@ jobs:
             sbom/
             shift-left-image-scan.json
           retention-days: 30
-          if-no-files-found: ignore
+          if-no-files-found: error

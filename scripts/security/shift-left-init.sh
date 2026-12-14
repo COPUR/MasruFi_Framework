@@ -2,7 +2,7 @@
 # shift-left CVE gate: the ONE load/init script for its configuration (Ali's standing rule, 9 Dec 2026).
 # Every variable has its default here; export a value before sourcing to override it.
 # Validation: shiftleft.py config (fails closed, non-zero on any invalid value). Source it; never hardcode these elsewhere.
-export SHIFT_LEFT_TOOLS_DIR="${SHIFT_LEFT_TOOLS_DIR:-$HOME/.cache/shift-left/bin}"
+: "${SHIFT_LEFT_TOOLS_DIR:=$HOME/.cache/shift-left/bin}"; export SHIFT_LEFT_TOOLS_DIR
 : "${SHIFT_LEFT_DEP_BLOCK:=CRITICAL,HIGH}"; export SHIFT_LEFT_DEP_BLOCK
 : "${SHIFT_LEFT_IMAGE_BLOCK:=CRITICAL}"; export SHIFT_LEFT_IMAGE_BLOCK
 : "${SHIFT_LEFT_K8S_BLOCK:=CRITICAL}"; export SHIFT_LEFT_K8S_BLOCK
@@ -17,7 +17,6 @@ export SHIFT_LEFT_TOOLS_DIR="${SHIFT_LEFT_TOOLS_DIR:-$HOME/.cache/shift-left/bin
 : "${SHIFT_LEFT_K8S_PATHS:=docs/deployment/kubernetes}"; export SHIFT_LEFT_K8S_PATHS
 : "${SHIFT_LEFT_K8S_SCANNERS:=misconfig}"; export SHIFT_LEFT_K8S_SCANNERS
 : "${SHIFT_LEFT_MAC_GUARD:=~/grok-handover/tools/mac_guard.sh}"; export SHIFT_LEFT_MAC_GUARD
-: "${SHIFT_LEFT_TOOLS_DIR:=~/.cache/shift-left/bin}"; export SHIFT_LEFT_TOOLS_DIR
 : "${SHIFT_LEFT_OSV_BIN:=osv-scanner}"; export SHIFT_LEFT_OSV_BIN
 : "${SHIFT_LEFT_GITLEAKS_BIN:=gitleaks}"; export SHIFT_LEFT_GITLEAKS_BIN
 : "${SHIFT_LEFT_TRIVY_BIN:=trivy}"; export SHIFT_LEFT_TRIVY_BIN
