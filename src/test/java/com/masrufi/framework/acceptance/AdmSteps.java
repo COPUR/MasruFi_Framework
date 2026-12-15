@@ -15,13 +15,18 @@ import io.cucumber.java.en.When;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.opentest4j.TestAbortedException;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.web.bind.annotation.RequestMethod;
@@ -36,6 +41,9 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 public class AdmSteps {
 
     private static final Set<String> HTTP_METHODS = Set.of("GET", "POST", "PUT", "PATCH", "DELETE");
+    private static final Pattern NON_ZERO_TRACEPARENT = Pattern.compile(
+        "^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$"
+    );
 
     private final RequestMappingHandlerMapping handlerMapping;
     private final MsfScenarioState state;
@@ -168,7 +176,119 @@ public class AdmSteps {
 
     @Then("every emitted event carries the CloudEvents attributes {string}")
     public void everyEmittedEventCarriesCloudEventsAttributes(String attributes) {
-        throw new TestAbortedException("Deferred under Wave 1 v0.1 ADM freeze");
+        List<String> requiredAttributes = Arrays.stream(attributes.split(","))
+            .map(String::trim)
+            .filter(s -> !s.isEmpty())
+            .toList();
+        assertFalse(requiredAttributes.isEmpty(), "Expected at least one CloudEvents attribute to verify");
+
+        String caseId = state.getCurrentCaseId();
+        assertFalse(caseId == null || caseId.isBlank(), "Expected an active caseId for CloudEvents verification");
+        String expectedMandateId = state.resolveMandateId(state.getCurrentMandateAlias());
+        assertFalse(
+            expectedMandateId == null || expectedMandateId.isBlank(),
+            "Expected an active mandateId for CloudEvents verification"
+        );
+
+        List<MsfScenarioState.CapturedKafkaEvent> kafkaEvents = state.pollKafkaEventsForCase(
+            caseId,
+            matched -> matched.stream().anyMatch(e -> "evt.msf.murabaha.requested.v1".equals(e.ceType()))
+                && matched.stream().anyMatch(e -> "evt.msf.murabaha.audit.v1".equals(e.ceType())),
+            Duration.ofSeconds(5)
+        );
+        assertFalse(kafkaEvents.isEmpty(), "Expected Kafka CloudEvents for case " + caseId);
+
+        Map<String, MsfScenarioState.CapturedKafkaEvent> kafkaByCeId = new LinkedHashMap<>();
+        for (MsfScenarioState.CapturedKafkaEvent event : kafkaEvents) {
+            MsfScenarioState.assertCloudEventsHeaders(event, expectedMandateId);
+            Instant.parse(event.ceTime());
+            for (String attr : requiredAttributes) {
+                String value = kafkaCloudEventAttribute(event, attr);
+                assertFalse(value.isBlank(), "Missing Kafka CloudEvents attribute " + attr + " on " + event.ceType());
+                if ("traceparent".equals(attr)) {
+                    assertTrue(
+                        NON_ZERO_TRACEPARENT.matcher(value).matches(),
+                        "Invalid Kafka traceparent header: " + value
+                    );
+                } else if ("mandateid".equals(attr)) {
+                    assertEquals(expectedMandateId, value, "Mismatched Kafka mandateid header");
+                }
+            }
+            kafkaByCeId.put(event.ceId(), event);
+        }
+
+        HttpResponse<String> outboxResp = state.get(
+            "/api/v1/msf/murabaha/outbox?caseId=" + caseId,
+            state.getLastAgentId(),
+            "MSF_AGENT"
+        );
+        assertEquals(200, outboxResp.statusCode(), outboxResp.body());
+        JsonNode outboxEvents = state.getLastResponseJson().path("events");
+        assertTrue(outboxEvents.isArray() && !outboxEvents.isEmpty(), "Expected DB outbox events for case " + caseId);
+        assertEquals(
+            kafkaEvents.size(),
+            outboxEvents.size(),
+            "DB outbox event count must match emitted Kafka event count for case " + caseId
+        );
+
+        for (JsonNode ev : outboxEvents) {
+            String ceId = ev.path("ceId").asText();
+            String ceType = ev.path("ceType").asText();
+            String ceSpecVersion = ev.path("ceSpecVersion").asText();
+            String ceSource = ev.path("ceSource").asText();
+            String ceTime = ev.path("ceTime").asText();
+            String traceparent = ev.path("traceparent").asText();
+            String mandateId = ev.path("mandateId").asText();
+
+            assertFalse(ceId.isBlank(), "Missing outbox ceId");
+            assertFalse(ceType.isBlank(), "Missing outbox ceType");
+            assertEquals("1.0", ceSpecVersion, "Unexpected outbox ceSpecVersion");
+            assertEquals("urn:masrufi:msf:murabaha", ceSource, "Unexpected outbox ceSource");
+            assertFalse(ceTime.isBlank(), "Missing outbox ceTime");
+            Instant.parse(ceTime);
+            assertTrue(NON_ZERO_TRACEPARENT.matcher(traceparent).matches(), "Invalid outbox traceparent: " + traceparent);
+            assertEquals(expectedMandateId, mandateId, "Unexpected outbox mandateId");
+            assertFalse(ev.path("confirmedAt").asText().isBlank(), "Missing outbox confirmedAt");
+
+            for (String attr : requiredAttributes) {
+                String value = outboxCloudEventAttribute(ev, attr);
+                assertFalse(value.isBlank(), "Missing outbox CloudEvents attribute " + attr + " on " + ceType);
+            }
+
+            MsfScenarioState.CapturedKafkaEvent kafkaMatch = kafkaByCeId.get(ceId);
+            assertTrue(kafkaMatch != null, "DB outbox event ceId=" + ceId + " missing in Kafka stream");
+            assertEquals(kafkaMatch.ceType(), ceType);
+            assertEquals(kafkaMatch.ceSpecVersion(), ceSpecVersion);
+            assertEquals(kafkaMatch.ceSource(), ceSource);
+            assertEquals(kafkaMatch.traceparent(), traceparent);
+            assertEquals(kafkaMatch.mandateId(), mandateId);
+        }
+    }
+
+    private static String kafkaCloudEventAttribute(MsfScenarioState.CapturedKafkaEvent event, String attr) {
+        return switch (attr) {
+            case "ce_id" -> event.ceId();
+            case "ce_type" -> event.ceType();
+            case "ce_specversion" -> event.ceSpecVersion();
+            case "ce_source" -> event.ceSource();
+            case "ce_time" -> event.ceTime();
+            case "traceparent" -> event.traceparent();
+            case "mandateid" -> event.mandateId();
+            default -> throw new AssertionError("Unsupported CloudEvents attribute: " + attr);
+        };
+    }
+
+    private static String outboxCloudEventAttribute(JsonNode ev, String attr) {
+        return switch (attr) {
+            case "ce_id" -> ev.path("ceId").asText();
+            case "ce_type" -> ev.path("ceType").asText();
+            case "ce_specversion" -> ev.path("ceSpecVersion").asText();
+            case "ce_source" -> ev.path("ceSource").asText();
+            case "ce_time" -> ev.path("ceTime").asText();
+            case "traceparent" -> ev.path("traceparent").asText();
+            case "mandateid" -> ev.path("mandateId").asText();
+            default -> throw new AssertionError("Unsupported CloudEvents attribute: " + attr);
+        };
     }
 
     @Then("the trace of the journey carries the attributes {string}")

@@ -1,18 +1,25 @@
 package com.masrufi.framework.infrastructure.messaging;
 
 import com.masrufi.framework.application.murabaha.MurabahaOutboxEvent;
+import com.masrufi.framework.application.murabaha.MurabahaOutboxProperties;
 import com.masrufi.framework.application.murabaha.OutboxPublishPort;
 import com.masrufi.framework.infrastructure.persistence.murabaha.OutboxEventJpaEntity;
 import com.masrufi.framework.infrastructure.persistence.murabaha.OutboxEventSpringDataRepository;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Component;
 
 /**
- * Transactional JPA outbox publisher persisting CloudEvents 1.0 records in the active ACID unit of work.
+ * Transactional JPA outbox publisher persisting CloudEvents 1.0 records in the active ACID unit of work
+ * with Pageable-bounded outbox reads configured via {@link MurabahaOutboxProperties}.
  */
 @Component
 @Primary
@@ -20,9 +27,31 @@ import org.springframework.stereotype.Component;
 public class JpaOutboxPublisherAdapter implements OutboxPublishPort {
 
     private final OutboxEventSpringDataRepository repository;
+    private final MurabahaOutboxProperties outboxProperties;
+
+    @Autowired
+    public JpaOutboxPublisherAdapter(
+        OutboxEventSpringDataRepository repository,
+        ObjectProvider<MurabahaOutboxProperties> outboxPropertiesProvider
+    ) {
+        this(
+            repository,
+            outboxPropertiesProvider != null
+                ? outboxPropertiesProvider.getIfAvailable(MurabahaOutboxProperties::new)
+                : new MurabahaOutboxProperties()
+        );
+    }
 
     public JpaOutboxPublisherAdapter(OutboxEventSpringDataRepository repository) {
-        this.repository = repository;
+        this(repository, new MurabahaOutboxProperties());
+    }
+
+    public JpaOutboxPublisherAdapter(
+        OutboxEventSpringDataRepository repository,
+        MurabahaOutboxProperties outboxProperties
+    ) {
+        this.repository = Objects.requireNonNull(repository, "repository must not be null");
+        this.outboxProperties = Objects.requireNonNull(outboxProperties, "outboxProperties must not be null");
     }
 
     @Override
@@ -47,14 +76,14 @@ public class JpaOutboxPublisherAdapter implements OutboxPublishPort {
 
     @Override
     public List<MurabahaOutboxEvent> findByCaseId(String caseId) {
-        return repository.findByPartitionKeyOrderByCeTimeAsc(caseId).stream()
+        return repository.findByPartitionKeyOrderByCeTimeAsc(caseId, queryBound()).stream()
             .map(JpaOutboxPublisherAdapter::toEvent)
             .toList();
     }
 
     @Override
     public List<MurabahaOutboxEvent> findAll() {
-        return repository.findAllByOrderByCeTimeAsc().stream()
+        return repository.findAllByOrderByCeTimeAsc(queryBound()).stream()
             .map(JpaOutboxPublisherAdapter::toEvent)
             .toList();
     }
@@ -64,9 +93,13 @@ public class JpaOutboxPublisherAdapter implements OutboxPublishPort {
         if (mandateIds == null || mandateIds.isEmpty()) {
             return List.of();
         }
-        return repository.findByMandateIdInOrderByCeTimeAsc(mandateIds).stream()
+        return repository.findByMandateIdInOrderByCeTimeAsc(mandateIds, queryBound()).stream()
             .map(JpaOutboxPublisherAdapter::toEvent)
             .toList();
+    }
+
+    private Pageable queryBound() {
+        return PageRequest.of(0, outboxProperties.getQueryLimit());
     }
 
     private static MurabahaOutboxEvent toEvent(OutboxEventJpaEntity e) {

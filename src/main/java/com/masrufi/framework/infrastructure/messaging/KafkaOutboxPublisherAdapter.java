@@ -1,6 +1,7 @@
 package com.masrufi.framework.infrastructure.messaging;
 
 import com.masrufi.framework.application.murabaha.MurabahaOutboxEvent;
+import com.masrufi.framework.application.murabaha.MurabahaOutboxProperties;
 import com.masrufi.framework.application.murabaha.OutboxPublishPort;
 import com.masrufi.framework.infrastructure.persistence.murabaha.OutboxEventSpringDataRepository;
 import java.nio.charset.StandardCharsets;
@@ -11,6 +12,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -28,13 +31,37 @@ public class KafkaOutboxPublisherAdapter implements OutboxPublishPort {
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final JpaOutboxPublisherAdapter jpaDelegate;
 
+    @Autowired
+    public KafkaOutboxPublisherAdapter(
+        KafkaTemplate<String, String> kafkaTemplate,
+        OutboxEventSpringDataRepository outboxRepository,
+        ObjectProvider<MurabahaOutboxProperties> outboxPropertiesProvider
+    ) {
+        this(
+            kafkaTemplate,
+            outboxRepository,
+            outboxPropertiesProvider != null
+                ? outboxPropertiesProvider.getIfAvailable(MurabahaOutboxProperties::new)
+                : new MurabahaOutboxProperties()
+        );
+    }
+
     public KafkaOutboxPublisherAdapter(
         KafkaTemplate<String, String> kafkaTemplate,
         OutboxEventSpringDataRepository outboxRepository
     ) {
+        this(kafkaTemplate, outboxRepository, new MurabahaOutboxProperties());
+    }
+
+    public KafkaOutboxPublisherAdapter(
+        KafkaTemplate<String, String> kafkaTemplate,
+        OutboxEventSpringDataRepository outboxRepository,
+        MurabahaOutboxProperties outboxProperties
+    ) {
         this.kafkaTemplate = Objects.requireNonNull(kafkaTemplate, "kafkaTemplate must not be null");
         this.jpaDelegate = new JpaOutboxPublisherAdapter(
-            Objects.requireNonNull(outboxRepository, "outboxRepository must not be null")
+            Objects.requireNonNull(outboxRepository, "outboxRepository must not be null"),
+            Objects.requireNonNull(outboxProperties, "outboxProperties must not be null")
         );
     }
 
