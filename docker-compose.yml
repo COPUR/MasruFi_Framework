@@ -49,6 +49,7 @@ services:
       FAPI2_ISSUER: ${FAPI2_ISSUER:-http://127.0.0.1:18200}
       FAPI2_AUDIENCE: ${FAPI2_AUDIENCE:-https://api.masrufi.example}
       MSF_KILL_SWITCH_ENABLED: ${MSF_KILL_SWITCH_ENABLED:-true}
+      MSF_PRODUCT_FAMILY_BOUNDARY_ENABLED: ${MSF_PRODUCT_FAMILY_BOUNDARY_ENABLED:-true}
     depends_on:
       postgres:
         condition: service_healthy

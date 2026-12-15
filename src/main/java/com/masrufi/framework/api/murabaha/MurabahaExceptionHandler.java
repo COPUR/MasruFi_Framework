@@ -6,6 +6,7 @@ import com.masrufi.framework.domain.murabaha.journey.MandateCapExceededException
 import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseNotFoundException;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaStateConflictException;
+import com.masrufi.framework.domain.murabaha.journey.ProductFamilyBoundaryViolationException;
 import com.masrufi.framework.domain.murabaha.journey.ShariaComplianceException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
@@ -85,6 +86,20 @@ public class MurabahaExceptionHandler {
             HttpStatus.FORBIDDEN,
             "mandate_violation",
             "Mandate Policy Violation",
+            ex.getMessage(),
+            request
+        );
+    }
+
+    @ExceptionHandler(ProductFamilyBoundaryViolationException.class)
+    public ResponseEntity<MurabahaProblemDetails> handleProductFamilyBoundaryViolation(
+        ProductFamilyBoundaryViolationException ex,
+        HttpServletRequest request
+    ) {
+        return build(
+            HttpStatus.FORBIDDEN,
+            "product_family_boundary_violation",
+            "Product Family Boundary Violation",
             ex.getMessage(),
             request
         );

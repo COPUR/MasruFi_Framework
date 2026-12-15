@@ -3,6 +3,7 @@ package com.masrufi.framework.infrastructure.messaging;
 import com.masrufi.framework.application.murabaha.MurabahaOutboxEvent;
 import com.masrufi.framework.application.murabaha.MurabahaOutboxProperties;
 import com.masrufi.framework.application.murabaha.OutboxPublishPort;
+import com.masrufi.framework.application.murabaha.ProductFamilyBoundaryGuard;
 import com.masrufi.framework.infrastructure.persistence.murabaha.OutboxEventJpaEntity;
 import com.masrufi.framework.infrastructure.persistence.murabaha.OutboxEventSpringDataRepository;
 import java.time.Instant;
@@ -28,34 +29,49 @@ public class JpaOutboxPublisherAdapter implements OutboxPublishPort {
 
     private final OutboxEventSpringDataRepository repository;
     private final MurabahaOutboxProperties outboxProperties;
+    private final ProductFamilyBoundaryGuard boundaryGuard;
 
     @Autowired
     public JpaOutboxPublisherAdapter(
         OutboxEventSpringDataRepository repository,
-        ObjectProvider<MurabahaOutboxProperties> outboxPropertiesProvider
+        ObjectProvider<MurabahaOutboxProperties> outboxPropertiesProvider,
+        ObjectProvider<ProductFamilyBoundaryGuard> boundaryGuardProvider
     ) {
         this(
             repository,
             outboxPropertiesProvider != null
                 ? outboxPropertiesProvider.getIfAvailable(MurabahaOutboxProperties::new)
-                : new MurabahaOutboxProperties()
+                : new MurabahaOutboxProperties(),
+            boundaryGuardProvider != null
+                ? boundaryGuardProvider.getIfAvailable(ProductFamilyBoundaryGuard::new)
+                : new ProductFamilyBoundaryGuard()
         );
     }
 
     public JpaOutboxPublisherAdapter(OutboxEventSpringDataRepository repository) {
-        this(repository, new MurabahaOutboxProperties());
+        this(repository, new MurabahaOutboxProperties(), new ProductFamilyBoundaryGuard());
     }
 
     public JpaOutboxPublisherAdapter(
         OutboxEventSpringDataRepository repository,
         MurabahaOutboxProperties outboxProperties
     ) {
+        this(repository, outboxProperties, new ProductFamilyBoundaryGuard());
+    }
+
+    public JpaOutboxPublisherAdapter(
+        OutboxEventSpringDataRepository repository,
+        MurabahaOutboxProperties outboxProperties,
+        ProductFamilyBoundaryGuard boundaryGuard
+    ) {
         this.repository = Objects.requireNonNull(repository, "repository must not be null");
         this.outboxProperties = Objects.requireNonNull(outboxProperties, "outboxProperties must not be null");
+        this.boundaryGuard = Objects.requireNonNull(boundaryGuard, "boundaryGuard must not be null");
     }
 
     @Override
     public PublishConfirmation publish(MurabahaOutboxEvent event) {
+        boundaryGuard.assertOutboxEventAllowed(event);
         Instant confirmedAt = Instant.now();
         OutboxEventJpaEntity saved = repository.saveAndFlush(new OutboxEventJpaEntity(
             event.ceId(),

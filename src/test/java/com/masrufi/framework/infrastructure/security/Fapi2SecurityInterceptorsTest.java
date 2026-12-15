@@ -157,6 +157,16 @@ class Fapi2SecurityInterceptorsTest {
         assertEquals("DENY", apiResp.getHeader("X-Frame-Options"));
         assertEquals("no-referrer", apiResp.getHeader("Referrer-Policy"));
         assertEquals(fapiId, apiResp.getHeader("X-FAPI-Interaction-ID"));
+        assertEquals("MSF", apiResp.getHeader("X-Masrufi-Product-Family"));
+
+        // Foreign X-Masrufi-Product-Family header on /api/** is rejected fail-closed with 403
+        MockHttpServletRequest foreignReq = new MockHttpServletRequest("GET", "/api/v1/msf/murabaha/outbox");
+        foreignReq.addHeader("X-Masrufi-Product-Family", "OPF");
+        foreignReq.addHeader("X-FAPI-Interaction-ID", fapiId);
+        MockHttpServletResponse foreignResp = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(foreignReq, foreignResp, plainHandler));
+        assertEquals(403, foreignResp.getStatus());
+        assertTrue(foreignResp.getContentAsString().contains("product_family_boundary_violation"));
 
         // Pre-set headers on @FAPISecured endpoints are not overwritten
         MockHttpServletRequest fapiReq = new MockHttpServletRequest("GET", "/internal/fapi-op");

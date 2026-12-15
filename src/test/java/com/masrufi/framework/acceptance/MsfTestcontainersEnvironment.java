@@ -93,6 +93,7 @@ public final class MsfTestcontainersEnvironment {
         registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
         registry.add("masrufi.outbox.kafka.enabled", () -> "true");
         registry.add("masrufi.kill-switch.enabled", () -> "true");
+        registry.add("masrufi.product-family-boundary.enabled", () -> "true");
     }
 
     public static KafkaConsumer<String, String> newEventsConsumer() {
