@@ -377,6 +377,10 @@ public class MurabahaFinancingCase {
                 if (this.assetOwnershipEvidenceRef == null) {
                     this.assetOwnershipEvidenceRef = resolvedAcquisitionRef;
                 }
+            } else if (resolvedAcquisitionRef == null || resolvedAcquisitionRef.isBlank()) {
+                resolvedAcquisitionRef = (this.assetOwnershipEvidenceRef != null && !this.assetOwnershipEvidenceRef.isBlank())
+                    ? this.assetOwnershipEvidenceRef
+                    : "owned-" + this.caseId;
             }
         }
         this.assetAcquisitionRef = requireNonBlank(resolvedAcquisitionRef, "assetAcquisitionRef");

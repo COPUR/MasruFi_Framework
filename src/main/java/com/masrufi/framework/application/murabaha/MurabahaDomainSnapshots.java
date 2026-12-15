@@ -101,6 +101,9 @@ public final class MurabahaDomainSnapshots {
         List<MurabahaInstallment> installments,
         Instant markupAmendedAt,
         int markupAmendmentCount,
+        boolean financierAssetOwned,
+        Instant assetOwnershipRecordedAt,
+        String assetOwnershipEvidenceRef,
         long version
     ) {
         public static CaseSnapshot from(MurabahaFinancingCase c) {
@@ -126,6 +129,9 @@ public final class MurabahaDomainSnapshots {
                 c.getInstallments(),
                 c.getMarkupAmendedAt(),
                 c.getMarkupAmendmentCount(),
+                c.isFinancierAssetOwned(),
+                c.getAssetOwnershipRecordedAt(),
+                c.getAssetOwnershipEvidenceRef(),
                 c.getVersion()
             );
         }
@@ -157,6 +163,9 @@ public final class MurabahaDomainSnapshots {
                 false,
                 markupAmendedAt,
                 markupAmendmentCount,
+                financierAssetOwned,
+                assetOwnershipRecordedAt,
+                assetOwnershipEvidenceRef,
                 version
             );
         }

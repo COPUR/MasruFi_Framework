@@ -157,7 +157,11 @@ class MurabahaAssetOwnershipIntegrationTest {
         ).andExpect(status().isOk()).andReturn();
         JsonNode unownedJson = jsonMapper.readTree(unownedRes.getResponse().getContentAsString());
         assertFalse(unownedJson.path("financierAssetOwned").asBoolean());
-        assertNotNull(unownedJson.path("assetOwnershipRecordedAt").asText());
+        assertTrue(
+            unownedJson.hasNonNull("assetOwnershipRecordedAt")
+                && !unownedJson.path("assetOwnershipRecordedAt").asText().isBlank(),
+            "Expected non-blank assetOwnershipRecordedAt"
+        );
 
         MvcResult blockedEvenWithRef = postDpop(
             "/api/v1/msf/murabaha/requests/" + caseId + "/contract",
@@ -209,6 +213,41 @@ class MurabahaAssetOwnershipIntegrationTest {
         assertEquals("PENDING_HUMAN_SIGNATURE", preparedJson.path("status").asText());
         assertEquals("acq-title-9001", preparedJson.path("assetAcquisitionRef").asText());
         assertTrue(preparedJson.path("financierAssetOwned").asBoolean());
+        assertEquals("bill-of-sale-9001", preparedJson.path("assetOwnershipEvidenceRef").asText());
+        assertTrue(
+            preparedJson.hasNonNull("assetOwnershipRecordedAt")
+                && !preparedJson.path("assetOwnershipRecordedAt").asText().isBlank()
+        );
+
+        // 3b. Idempotent replays preserve financierAssetOwned, assetOwnershipEvidenceRef, and assetOwnershipRecordedAt
+        MvcResult ownReplayRes = postDpop(
+            "/api/v1/msf/murabaha/requests/" + caseId + "/asset-ownership",
+            agentToken,
+            "own-true-" + agentId,
+            "{\"mandateId\":\"" + mandateId + "\",\"financierOwned\":true,"
+                + "\"assetAcquisitionRef\":\"acq-title-9001\",\"ownershipEvidenceRef\":\"bill-of-sale-9001\"}"
+        ).andExpect(status().isOk()).andReturn();
+        JsonNode ownReplayJson = jsonMapper.readTree(ownReplayRes.getResponse().getContentAsString());
+        assertTrue(ownReplayJson.path("financierAssetOwned").asBoolean());
+        assertEquals("bill-of-sale-9001", ownReplayJson.path("assetOwnershipEvidenceRef").asText());
+        assertEquals(
+            ownedJson.path("assetOwnershipRecordedAt").asText(),
+            ownReplayJson.path("assetOwnershipRecordedAt").asText()
+        );
+
+        MvcResult ctrReplayRes = postDpop(
+            "/api/v1/msf/murabaha/requests/" + caseId + "/contract",
+            agentToken,
+            "ctr-ok-" + agentId,
+            "{\"mandateId\":\"" + mandateId + "\"}"
+        ).andExpect(status().isOk()).andReturn();
+        JsonNode ctrReplayJson = jsonMapper.readTree(ctrReplayRes.getResponse().getContentAsString());
+        assertTrue(ctrReplayJson.path("financierAssetOwned").asBoolean());
+        assertEquals("bill-of-sale-9001", ctrReplayJson.path("assetOwnershipEvidenceRef").asText());
+        assertEquals(
+            preparedJson.path("assetOwnershipRecordedAt").asText(),
+            ctrReplayJson.path("assetOwnershipRecordedAt").asText()
+        );
 
         // 4. Verify outbox carries DENIED audit events and exactly one contract-prepared.v1
         String outboxPath = "/api/v1/msf/murabaha/outbox?caseId=" + caseId;
@@ -273,6 +312,11 @@ class MurabahaAssetOwnershipIntegrationTest {
         assertThrows(MurabahaStateConflictException.class, () ->
             approved.prepareContract("acq-1", true, true, Instant.now())
         );
+
+        approved.recordFinancierAssetOwnership(true, null, "deed-only-ref", Instant.now());
+        approved.prepareContract(null, true, true, Instant.now());
+        assertEquals(MurabahaCaseStatus.PENDING_HUMAN_SIGNATURE, approved.getStatus());
+        assertEquals("deed-only-ref", approved.getAssetAcquisitionRef());
     }
 
     private org.springframework.test.web.servlet.ResultActions postDpop(
