@@ -117,6 +117,27 @@ public class AgentMandate {
         recordUsageInternal(amountMinor, now);
     }
 
+    public synchronized void authorizePriceAmendment(
+        String requiredScope,
+        String requestCustomerId,
+        String assetCategory,
+        long newTotalSaleMinor,
+        long positiveDeltaMinor,
+        String requestCurrency,
+        Instant now
+    ) {
+        if (positiveDeltaMinor < 0L) {
+            throw new IllegalArgumentException("positiveDeltaMinor must be non-negative");
+        }
+        validateAuthorization(requiredScope, requestCustomerId, assetCategory, positiveDeltaMinor, requestCurrency, now);
+        if (newTotalSaleMinor > maxFinancingMinor) {
+            throw new MandateCapExceededException("Amended total sale exceeds mandate per-transaction cap");
+        }
+        if (positiveDeltaMinor > 0L) {
+            recordUsageInternal(positiveDeltaMinor, now);
+        }
+    }
+
     private void validateAuthorization(
         String requiredScope,
         String requestCustomerId,

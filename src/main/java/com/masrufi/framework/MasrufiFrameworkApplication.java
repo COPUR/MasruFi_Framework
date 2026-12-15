@@ -2,6 +2,7 @@ package com.masrufi.framework;
 
 import com.masrufi.framework.application.idempotency.IdempotencyProperties;
 import com.masrufi.framework.application.murabaha.AgentKillSwitchProperties;
+import com.masrufi.framework.application.murabaha.MurabahaMarkupAmendmentProperties;
 import com.masrufi.framework.application.waterfall.PaymentWaterfallProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -12,7 +13,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 @EnableConfigurationProperties({
     PaymentWaterfallProperties.class,
     IdempotencyProperties.class,
-    AgentKillSwitchProperties.class
+    AgentKillSwitchProperties.class,
+    MurabahaMarkupAmendmentProperties.class
 })
 public class MasrufiFrameworkApplication {
 

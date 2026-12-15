@@ -98,7 +98,7 @@ public class MsfScenarioState {
         String idempotencyKey,
         String body
     ) {
-        return postWithHeaders(path, subject, role, "Idempotency-Key", idempotencyKey, body);
+        return mutateWithHeaders("POST", path, subject, role, "Idempotency-Key", idempotencyKey, body);
     }
 
     public HttpResponse<String> postWithXIdempotencyKey(
@@ -108,10 +108,21 @@ public class MsfScenarioState {
         String idempotencyKey,
         String body
     ) {
-        return postWithHeaders(path, subject, role, "X-Idempotency-Key", idempotencyKey, body);
+        return mutateWithHeaders("POST", path, subject, role, "X-Idempotency-Key", idempotencyKey, body);
     }
 
-    private HttpResponse<String> postWithHeaders(
+    public HttpResponse<String> patch(
+        String path,
+        String subject,
+        String role,
+        String idempotencyKey,
+        String body
+    ) {
+        return mutateWithHeaders("PATCH", path, subject, role, "Idempotency-Key", idempotencyKey, body);
+    }
+
+    private HttpResponse<String> mutateWithHeaders(
+        String method,
         String path,
         String subject,
         String role,
@@ -122,7 +133,7 @@ public class MsfScenarioState {
         KeyPair dpopKey = MurabahaCaseBuilder.dpopKeyForRole(role);
         String token = MurabahaCaseBuilder.buildSignedJwt(subject, role, dpopKey);
         String htu = baseUrl() + stripQuery(path);
-        String dpop = MurabahaCaseBuilder.buildDpopProof("POST", htu, token, dpopKey);
+        String dpop = MurabahaCaseBuilder.buildDpopProof(method, htu, token, dpopKey);
         HttpRequest req = HttpRequest.newBuilder(URI.create(baseUrl() + path))
             .timeout(Duration.ofSeconds(10))
             .header("Content-Type", "application/json")
@@ -131,7 +142,7 @@ public class MsfScenarioState {
             .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
             .header(idempotencyHeaderName, idempotencyKey)
             .header("traceparent", traceparent)
-            .POST(HttpRequest.BodyPublishers.ofString(body))
+            .method(method, HttpRequest.BodyPublishers.ofString(body))
             .build();
         try {
             HttpResponse<String> response = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
@@ -139,7 +150,7 @@ public class MsfScenarioState {
             this.lastResponseJson = parseQuietly(response.body());
             return response;
         } catch (Exception ex) {
-            throw new IllegalStateException("HTTP POST failed for " + path, ex);
+            throw new IllegalStateException("HTTP " + method + " failed for " + path, ex);
         }
     }
 

@@ -138,7 +138,19 @@ public class AdmSteps {
 
     @When("the markup of case {string} is changed to {money}")
     public void markupOfCaseIsChanged(String caseRef, MoneyAmount markup) {
-        throw new TestAbortedException("Deferred under Wave 1 v0.1 ADM freeze");
+        String caseId = state.resolveCaseId(caseRef);
+        state.setCurrentCaseId(caseId);
+        long newMarkupMinor = MurabahaCaseBuilder.toMinor(markup.amount());
+        String body = "{\"markupMinor\":" + newMarkupMinor
+            + ",\"currency\":\"" + markup.currency()
+            + "\",\"reason\":\"ADM-B post-signature price immutability check\"}";
+        state.patch(
+            "/api/v1/msf/murabaha/requests/" + caseId + "/markup",
+            state.getLastAgentId(),
+            "MSF_AGENT",
+            state.scopedKey("amend-markup-" + caseRef + "-" + newMarkupMinor),
+            body
+        );
     }
 
     @Given("the request for case {string} has passed Sharia screening without recorded asset ownership")

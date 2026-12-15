@@ -277,4 +277,117 @@ class MurabahaJourneyDomainTest {
         assertEquals(0L, signedCase.getOutstandingBalanceMinor());
         assertEquals(MurabahaCaseStatus.SETTLED, signedCase.getStatus());
     }
+
+    @Test
+    void markupAmendmentAllowedPreSignatureAndImmutablePostSignatureOrTerminal() {
+        ShariaBoardRuleSet approved = new ShariaBoardRuleSet(
+            "SB-MUR-2026.1", "MURABAHA", ShariaBoardRuleSet.BoardApprovalStatus.APPROVED,
+            "MSF-Board", Instant.parse("2026-01-01T00:00:00Z"), 2500,
+            Set.of("VEHICLE"), Set.of("GAMBLING"), true, true, true
+        );
+        ShariaBoardRuleCatalog catalog = v -> Optional.of(approved);
+        Instant now = FIXED_CLOCK.instant();
+
+        // 1. Pre-signature: REQUESTED -> SHARIA_APPROVED -> PENDING_HUMAN_SIGNATURE
+        MurabahaFinancingCase c = MurabahaFinancingCase.request(
+            "case-price-1", "mnd-1", "cust-1", "VEHICLE", "car", "sup-1",
+            10_000_000L, 800_000L, "AED", 24, "SB-MUR-2026.1"
+        );
+        MurabahaFinancingCase.MarkupAmendmentOutcome r1 = c.amendMarkup(850_000L, "AED", catalog, now);
+        assertEquals(800_000L, r1.previousMarkupMinor());
+        assertEquals(850_000L, c.getMarkupMinor());
+        assertEquals(10_850_000L, c.getTotalSaleMinor());
+
+        c.screen(catalog, true, true, now);
+        MurabahaFinancingCase.MarkupAmendmentOutcome r2 = c.amendMarkup(900_000L, "AED", catalog, now);
+        assertEquals(850_000L, r2.previousMarkupMinor());
+        assertEquals(900_000L, c.getMarkupMinor());
+        assertEquals(10_900_000L, c.getTotalSaleMinor());
+
+        // Post-screening markup exceeding maxMarkupBps (2500 bps = 2_500_000) is rejected without mutating price
+        assertThrows(ShariaComplianceException.class, () -> c.amendMarkup(3_000_000L, "AED", catalog, now));
+        assertEquals(900_000L, c.getMarkupMinor());
+        assertEquals(10_900_000L, c.getTotalSaleMinor());
+
+        // Validation guards
+        assertThrows(IllegalArgumentException.class, () -> c.amendMarkup(-1L, "AED", catalog, now));
+        assertThrows(IllegalArgumentException.class, () -> c.amendMarkup(900_000L, "USD", catalog, now));
+
+        c.prepareContract("acq-price-1");
+        c.amendMarkup(750_000L, "AED", catalog, now);
+        assertEquals(750_000L, c.getMarkupMinor());
+        assertEquals(10_750_000L, c.getTotalSaleMinor());
+
+        // 2. Post-signature: CONTRACT_SIGNED, SCHEDULE_ACTIVE, SETTLED all reject with price_locked_after_signature
+        c.recordHumanSignature("human-signer-01", "sig-price-1", true, now);
+        MurabahaStateConflictException signedEx = assertThrows(
+            MurabahaStateConflictException.class,
+            () -> c.amendMarkup(900_000L, "AED", catalog, now)
+        );
+        assertEquals("price_locked_after_signature", signedEx.getCode());
+        assertEquals(750_000L, c.getMarkupMinor());
+        assertEquals(10_750_000L, c.getTotalSaleMinor());
+
+        c.generateSchedule(LocalDate.of(2027, 1, 1));
+        MurabahaStateConflictException activeEx = assertThrows(
+            MurabahaStateConflictException.class,
+            () -> c.amendMarkup(900_000L, "AED", catalog, now)
+        );
+        assertEquals("price_locked_after_signature", activeEx.getCode());
+
+        c.settleEarly(catalog, "SB-MUR-2026.1", now);
+        MurabahaStateConflictException settledEx = assertThrows(
+            MurabahaStateConflictException.class,
+            () -> c.amendMarkup(900_000L, "AED", catalog, now)
+        );
+        assertEquals("price_locked_after_signature", settledEx.getCode());
+
+        // 3. Terminal states: CANCELLED, HITL_REJECTED, SHARIA_REJECTED all reject with price_locked_after_signature
+        MurabahaFinancingCase cancelled = MurabahaFinancingCase.request(
+            "case-price-c", "mnd-1", "cust-1", "VEHICLE", "car", "sup-1",
+            10_000_000L, 800_000L, "AED", 24, "SB-MUR-2026.1"
+        );
+        cancelled.cancelOnMandateRevoked();
+        assertEquals(
+            "price_locked_after_signature",
+            assertThrows(MurabahaStateConflictException.class, () -> cancelled.amendMarkup(900_000L, "AED", catalog, now)).getCode()
+        );
+
+        MurabahaFinancingCase hitlRejected = MurabahaFinancingCase.request(
+            "case-price-h", "mnd-1", "cust-1", "VEHICLE", "car", "sup-1",
+            10_000_000L, 800_000L, "AED", 24, "SB-MUR-2026.1"
+        );
+        hitlRejected.screen(catalog, true, true, now);
+        hitlRejected.prepareContract("acq-h");
+        hitlRejected.recordHumanSignature("human-signer-01", "sig-h", false, now);
+        assertEquals(
+            "price_locked_after_signature",
+            assertThrows(MurabahaStateConflictException.class, () -> hitlRejected.amendMarkup(900_000L, "AED", catalog, now)).getCode()
+        );
+
+        MurabahaFinancingCase shariaRejected = MurabahaFinancingCase.request(
+            "case-price-s", "mnd-1", "cust-1", "VEHICLE", "GAMBLING car", "sup-1",
+            10_000_000L, 800_000L, "AED", 24, "SB-MUR-2026.1"
+        );
+        shariaRejected.screen(catalog, true, true, now);
+        assertEquals(
+            "price_locked_after_signature",
+            assertThrows(MurabahaStateConflictException.class, () -> shariaRejected.amendMarkup(900_000L, "AED", catalog, now)).getCode()
+        );
+
+        // 4. AgentMandate.authorizePriceAmendment cap checks
+        AgentMandate mandate = new AgentMandate(
+            "mnd-price", "agent-1", "cust-1",
+            Set.of("msf:murabaha:request"),
+            11_000_000L, 12_000_000L, "AED", Set.of("VEHICLE"),
+            now.plusSeconds(3600)
+        );
+        mandate.authorizeAndRecordUsage("msf:murabaha:request", "cust-1", "VEHICLE", 10_800_000L, "AED", now);
+        mandate.authorizePriceAmendment("msf:murabaha:request", "cust-1", "VEHICLE", 10_900_000L, 100_000L, "AED", now);
+        assertEquals(10_900_000L, mandate.getConsumedDailyMinor());
+        assertThrows(MandateCapExceededException.class, () ->
+            mandate.authorizePriceAmendment("msf:murabaha:request", "cust-1", "VEHICLE", 11_100_000L, 200_000L, "AED", now));
+        assertThrows(IllegalArgumentException.class, () ->
+            mandate.authorizePriceAmendment("msf:murabaha:request", "cust-1", "VEHICLE", 10_800_000L, -1L, "AED", now));
+    }
 }

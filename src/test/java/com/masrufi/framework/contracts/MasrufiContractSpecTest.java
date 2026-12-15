@@ -68,7 +68,15 @@ class MasrufiContractSpecTest {
         assertEquals("3.1.0", openApi.path("openapi").asText());
         assertEquals("https://json-schema.org/draft/2020-12/schema", openApi.path("jsonSchemaDialect").asText());
         assertNotNull(openApi.path("paths").get("/api/v1/msf/murabaha/requests"));
+        assertNotNull(openApi.path("paths").get("/api/v1/msf/murabaha/requests/{caseId}/markup"));
+        assertNotNull(openApi.path("paths").get("/api/v1/msf/murabaha/requests/{caseId}/markup").get("patch"));
         assertNotNull(openApi.path("paths").get("/api/v1/msf/murabaha/requests/{caseId}/sign"));
+        assertNotNull(openApi.path("components").path("schemas").get("AmendMurabahaMarkupRequest"));
+        assertFalse(
+            openApi.path("components").path("schemas").path("AmendMurabahaMarkupRequest")
+                .path("additionalProperties").asBoolean(true),
+            "AmendMurabahaMarkupRequest must set additionalProperties: false"
+        );
         assertNotNull(openApi.path("components").path("schemas").get("ProblemDetails"));
 
         JsonNode asyncApi = yamlMapper.readTree(Files.readString(asyncApiPath));
@@ -84,6 +92,7 @@ class MasrufiContractSpecTest {
             "MurabahaRequestedPayload",
             "MurabahaShariaScreenedPayload",
             "MurabahaContractPreparedPayload",
+            "MurabahaMarkupAmendedPayload",
             "MurabahaContractSignedPayload",
             "MurabahaScheduleGeneratedPayload",
             "MurabahaAuditDecisionPayload"
@@ -348,6 +357,7 @@ class MasrufiContractSpecTest {
         }
         assertTrue(alignedCount >= 12, "Expected at least 12 Murabaha endpoints aligned");
         assertTrue(mainPaths.has("/api/v1/msf/mandates/{mandateId}/revoke"));
+        assertTrue(mainPaths.has("/api/v1/msf/murabaha/requests/{caseId}/markup"));
         assertTrue(mainPaths.has("/api/v1/msf/murabaha/requests/{caseId}/instalments/{installmentNumber}/pay"));
         assertTrue(mainPaths.has("/api/v1/msf/murabaha/requests/{caseId}/settle"));
 
@@ -366,7 +376,11 @@ class MasrufiContractSpecTest {
         JsonNode messages = asyncApi.path("components").path("messages");
         JsonNode channelMessages = asyncApi.path("channels").path("amanahfiIslamicEvents").path("messages");
 
-        for (String schemaName : List.of("MurabahaInstallmentPaidPayload", "MurabahaCaseSettledPayload")) {
+        for (String schemaName : List.of(
+            "MurabahaMarkupAmendedPayload",
+            "MurabahaInstallmentPaidPayload",
+            "MurabahaCaseSettledPayload"
+        )) {
             JsonNode schema = schemas.path(schemaName);
             assertFalse(schema.isMissingNode(), "Missing AsyncAPI schema: " + schemaName);
             assertFalse(
@@ -375,13 +389,16 @@ class MasrufiContractSpecTest {
             );
         }
 
+        assertEquals("evt.msf.murabaha.markup-amended.v1", messages.path("MurabahaMarkupAmendedEvent").path("name").asText());
         assertEquals("evt.msf.murabaha.instalment-paid.v1", messages.path("MurabahaInstallmentPaidEvent").path("name").asText());
         assertEquals("evt.msf.murabaha.case-settled.v1", messages.path("MurabahaCaseSettledEvent").path("name").asText());
+        assertFalse(channelMessages.path("murabahaMarkupAmended").isMissingNode());
         assertFalse(channelMessages.path("murabahaInstallmentPaid").isMissingNode());
         assertFalse(channelMessages.path("murabahaCaseSettled").isMissingNode());
 
         SchemaRegistry registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12);
         Schema headersSchema = registry.getSchema(schemas.path("CloudEventsHeaders"));
+        Schema markupAmendedSchema = registry.getSchema(schemas.path("MurabahaMarkupAmendedPayload"));
         Schema paidSchema = registry.getSchema(schemas.path("MurabahaInstallmentPaidPayload"));
         Schema settledSchema = registry.getSchema(schemas.path("MurabahaCaseSettledPayload"));
         Schema auditSchema = registry.getSchema(schemas.path("MurabahaAuditDecisionPayload"));
@@ -517,6 +534,7 @@ class MasrufiContractSpecTest {
         );
         journeyService.screenFinancing("ct-scr", fapiId, traceparent, "agent-ct-2", c.getCaseId(), payMandate.getMandateId(), true, true);
         journeyService.prepareContract("ct-con", fapiId, traceparent, "agent-ct-2", c.getCaseId(), payMandate.getMandateId(), "ACQ-CT-1");
+        journeyService.amendMarkup("ct-amd", fapiId, traceparent, "agent-ct-2", c.getCaseId(), 25000L, "AED", "Pre-signature pricing update");
         journeyService.signContract("ct-sgn", fapiId, traceparent, "human-ct-1", c.getCaseId(), "human-ct-1", "SIG-CT-1", true);
         journeyService.generateSchedule("ct-sch", fapiId, traceparent, "agent-ct-2", c.getCaseId(), payMandate.getMandateId(), LocalDate.of(2027, 1, 15));
         journeyService.payInstallment("ct-pay-1", fapiId, traceparent, "cust-ct-2", c.getCaseId(), 1, 10);
@@ -527,12 +545,14 @@ class MasrufiContractSpecTest {
             "evt.msf.murabaha.requested.v1", registry.getSchema(schemas.path("MurabahaRequestedPayload")),
             "evt.msf.murabaha.sharia-screened.v1", registry.getSchema(schemas.path("MurabahaShariaScreenedPayload")),
             "evt.msf.murabaha.contract-prepared.v1", registry.getSchema(schemas.path("MurabahaContractPreparedPayload")),
+            "evt.msf.murabaha.markup-amended.v1", markupAmendedSchema,
             "evt.msf.murabaha.contract-signed.v1", registry.getSchema(schemas.path("MurabahaContractSignedPayload")),
             "evt.msf.murabaha.schedule-generated.v1", registry.getSchema(schemas.path("MurabahaScheduleGeneratedPayload")),
             "evt.msf.murabaha.instalment-paid.v1", paidSchema,
             "evt.msf.murabaha.case-settled.v1", settledSchema,
             "evt.msf.murabaha.audit.v1", auditSchema
         );
+        assertTrue(emitted.stream().anyMatch(e -> "evt.msf.murabaha.markup-amended.v1".equals(e.ceType())));
         assertTrue(emitted.stream().anyMatch(e -> "evt.msf.murabaha.instalment-paid.v1".equals(e.ceType())));
         assertTrue(emitted.stream().anyMatch(e -> "evt.msf.murabaha.case-settled.v1".equals(e.ceType())));
         for (MurabahaOutboxEvent evt : emitted) {

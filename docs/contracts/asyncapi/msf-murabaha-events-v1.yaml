@@ -22,6 +22,8 @@ channels:
         $ref: "#/components/messages/MurabahaShariaScreenedEvent"
       murabahaContractPrepared:
         $ref: "#/components/messages/MurabahaContractPreparedEvent"
+      murabahaMarkupAmended:
+        $ref: "#/components/messages/MurabahaMarkupAmendedEvent"
       murabahaContractSigned:
         $ref: "#/components/messages/MurabahaContractSignedEvent"
       murabahaScheduleGenerated:
@@ -42,6 +44,7 @@ operations:
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaRequested"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaShariaScreened"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaContractPrepared"
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaMarkupAmended"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaContractSigned"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaScheduleGenerated"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaInstallmentPaid"
@@ -71,6 +74,7 @@ components:
             - evt.msf.murabaha.requested.v1
             - evt.msf.murabaha.sharia-screened.v1
             - evt.msf.murabaha.contract-prepared.v1
+            - evt.msf.murabaha.markup-amended.v1
             - evt.msf.murabaha.contract-signed.v1
             - evt.msf.murabaha.schedule-generated.v1
             - evt.msf.murabaha.instalment-paid.v1
@@ -203,6 +207,67 @@ components:
         awaitingHumanSignature:
           type: boolean
           const: true
+    MurabahaMarkupAmendedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - amendmentId
+        - caseId
+        - mandateId
+        - actorId
+        - costPriceMinor
+        - previousMarkupMinor
+        - newMarkupMinor
+        - previousTotalSaleMinor
+        - newTotalSaleMinor
+        - currency
+        - caseStatus
+        - reason
+        - amendedAt
+      properties:
+        amendmentId:
+          type: string
+          minLength: 1
+        caseId:
+          type: string
+          minLength: 1
+        mandateId:
+          type: string
+          minLength: 1
+        actorId:
+          type: string
+          minLength: 1
+        costPriceMinor:
+          type: integer
+          minimum: 1
+        previousMarkupMinor:
+          type: integer
+          minimum: 0
+        newMarkupMinor:
+          type: integer
+          minimum: 0
+        previousTotalSaleMinor:
+          type: integer
+          minimum: 1
+        newTotalSaleMinor:
+          type: integer
+          minimum: 1
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        caseStatus:
+          type: string
+          enum:
+            - REQUESTED
+            - SHARIA_APPROVED
+            - PENDING_HUMAN_SIGNATURE
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+        amendedAt:
+          type: string
+          format: date-time
     MurabahaContractSignedPayload:
       type: object
       additionalProperties: false
@@ -419,6 +484,13 @@ components:
         $ref: "#/components/schemas/CloudEventsHeaders"
       payload:
         $ref: "#/components/schemas/MurabahaContractPreparedPayload"
+    MurabahaMarkupAmendedEvent:
+      name: evt.msf.murabaha.markup-amended.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/MurabahaMarkupAmendedPayload"
     MurabahaContractSignedEvent:
       name: evt.msf.murabaha.contract-signed.v1
       contentType: application/json

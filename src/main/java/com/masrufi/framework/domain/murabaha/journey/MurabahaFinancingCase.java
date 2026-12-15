@@ -18,8 +18,8 @@ public class MurabahaFinancingCase {
     private final String assetDescription;
     private final String supplierRef;
     private final long costPriceMinor;
-    private final long markupMinor;
-    private final long totalSaleMinor;
+    private long markupMinor;
+    private long totalSaleMinor;
     private final String currency;
     private final int installmentCount;
     private final String shariaRuleVersion;
@@ -270,6 +270,82 @@ public class MurabahaFinancingCase {
         this.status = MurabahaCaseStatus.SCHEDULE_ACTIVE;
         return this.installments;
     }
+
+    /**
+     * Returns whether the case is still in a pre-signature state where markup amendments are permitted.
+     */
+    public boolean isPreSignatureMutable() {
+        return !humanSignatureRecorded
+            && (status == MurabahaCaseStatus.REQUESTED
+                || status == MurabahaCaseStatus.SHARIA_APPROVED
+                || status == MurabahaCaseStatus.PENDING_HUMAN_SIGNATURE);
+    }
+
+    /**
+     * Amends Murabaha markup before HITL human signature; enforces AAOIFI FAS-2/FAS-28 fixed-price
+     * immutability in post-signature and terminal states without mutating state.
+     */
+    public MarkupAmendmentOutcome amendMarkup(
+        long newMarkupMinor,
+        String requestCurrency,
+        ShariaBoardRuleCatalog catalog,
+        Instant evaluatedAt
+    ) {
+        if (newMarkupMinor < 0L) {
+            throw new IllegalArgumentException("markupMinor must be non-negative");
+        }
+        if (requestCurrency == null || requestCurrency.isBlank() || !currency.equals(requestCurrency)) {
+            throw new IllegalArgumentException(
+                "Currency mismatch: expected " + currency + " but got " + requestCurrency
+            );
+        }
+        if (!isPreSignatureMutable()) {
+            throw new MurabahaStateConflictException(
+                "price_locked_after_signature",
+                "Murabaha sale price and markup are immutable in state " + status + " (AAOIFI FAS-2/FAS-28)"
+            );
+        }
+        long updatedTotal = Math.addExact(this.costPriceMinor, newMarkupMinor);
+        if (status == MurabahaCaseStatus.SHARIA_APPROVED || status == MurabahaCaseStatus.PENDING_HUMAN_SIGNATURE) {
+            Objects.requireNonNull(catalog, "catalog must not be null");
+            Objects.requireNonNull(evaluatedAt, "evaluatedAt must not be null");
+            ShariaBoardRuleSet ruleSet = catalog.findByVersion(shariaRuleVersion)
+                .orElseThrow(() -> new ShariaComplianceException(
+                    "Unknown Sharia board rule version: " + shariaRuleVersion
+                ));
+            ShariaScreeningResult check = ruleSet.evaluate(
+                assetCategory,
+                assetDescription,
+                costPriceMinor,
+                newMarkupMinor,
+                true,
+                true,
+                evaluatedAt
+            );
+            if (!check.approved()) {
+                throw new ShariaComplianceException(String.join("; ", check.reasons()));
+            }
+        }
+        long previousMarkup = this.markupMinor;
+        long previousTotal = this.totalSaleMinor;
+        this.markupMinor = newMarkupMinor;
+        this.totalSaleMinor = updatedTotal;
+        return new MarkupAmendmentOutcome(
+            previousMarkup,
+            this.markupMinor,
+            previousTotal,
+            this.totalSaleMinor,
+            this.status
+        );
+    }
+
+    public record MarkupAmendmentOutcome(
+        long previousMarkupMinor,
+        long newMarkupMinor,
+        long previousTotalSaleMinor,
+        long newTotalSaleMinor,
+        MurabahaCaseStatus statusAtAmendment
+    ) {}
 
     /**
      * Cancels pre-signature cases when the delegating mandate is revoked; signed/finalized cases stay intact.

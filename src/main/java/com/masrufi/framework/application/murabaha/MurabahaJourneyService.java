@@ -56,6 +56,8 @@ public class MurabahaJourneyService {
     private final IdempotencyStore idempotencyStore;
     private final MurabahaRepaymentLedgerPort repaymentLedger;
     private final AgentKillSwitchService killSwitchService;
+    private final MurabahaMarkupAmendmentPort markupAmendmentPort;
+    private final MurabahaMarkupAmendmentProperties markupAmendmentProperties;
 
     @Autowired
     public MurabahaJourneyService(
@@ -68,7 +70,9 @@ public class MurabahaJourneyService {
         ObjectProvider<Clock> clockProvider,
         ObjectProvider<MurabahaRepaymentLedgerPort> repaymentLedgerProvider,
         ObjectProvider<IdempotencyProperties> idempotencyPropertiesProvider,
-        ObjectProvider<AgentKillSwitchService> killSwitchServiceProvider
+        ObjectProvider<AgentKillSwitchService> killSwitchServiceProvider,
+        ObjectProvider<MurabahaMarkupAmendmentPort> markupAmendmentPortProvider,
+        ObjectProvider<MurabahaMarkupAmendmentProperties> markupAmendmentPropertiesProvider
     ) {
         this(
             ruleCatalog,
@@ -82,7 +86,11 @@ public class MurabahaJourneyService {
             idempotencyPropertiesProvider != null
                 ? idempotencyPropertiesProvider.getIfAvailable(IdempotencyProperties::new)
                 : new IdempotencyProperties(),
-            killSwitchServiceProvider != null ? killSwitchServiceProvider.getIfAvailable() : null
+            killSwitchServiceProvider != null ? killSwitchServiceProvider.getIfAvailable() : null,
+            markupAmendmentPortProvider != null ? markupAmendmentPortProvider.getIfAvailable() : null,
+            markupAmendmentPropertiesProvider != null
+                ? markupAmendmentPropertiesProvider.getIfAvailable(MurabahaMarkupAmendmentProperties::new)
+                : new MurabahaMarkupAmendmentProperties()
         );
     }
 
@@ -189,6 +197,36 @@ public class MurabahaJourneyService {
         IdempotencyProperties idempotencyProperties,
         AgentKillSwitchService killSwitchService
     ) {
+        this(
+            ruleCatalog,
+            mandateRepository,
+            caseRepository,
+            outboxPublisher,
+            idempotencyRepository,
+            objectMapper,
+            clock,
+            repaymentLedger,
+            idempotencyProperties,
+            killSwitchService,
+            null,
+            new MurabahaMarkupAmendmentProperties()
+        );
+    }
+
+    public MurabahaJourneyService(
+        ShariaBoardRuleCatalog ruleCatalog,
+        AgentMandateRepositoryPort mandateRepository,
+        MurabahaCaseRepositoryPort caseRepository,
+        OutboxPublishPort outboxPublisher,
+        IdempotencyRepositoryPort idempotencyRepository,
+        ObjectMapper objectMapper,
+        Clock clock,
+        MurabahaRepaymentLedgerPort repaymentLedger,
+        IdempotencyProperties idempotencyProperties,
+        AgentKillSwitchService killSwitchService,
+        MurabahaMarkupAmendmentPort markupAmendmentPort,
+        MurabahaMarkupAmendmentProperties markupAmendmentProperties
+    ) {
         this.ruleCatalog = Objects.requireNonNull(ruleCatalog, "ruleCatalog must not be null");
         this.mandateRepository = Objects.requireNonNull(mandateRepository, "mandateRepository must not be null");
         this.caseRepository = Objects.requireNonNull(caseRepository, "caseRepository must not be null");
@@ -197,6 +235,11 @@ public class MurabahaJourneyService {
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.repaymentLedger = repaymentLedger;
         this.killSwitchService = killSwitchService;
+        this.markupAmendmentPort = markupAmendmentPort;
+        this.markupAmendmentProperties = Objects.requireNonNull(
+            markupAmendmentProperties,
+            "markupAmendmentProperties must not be null"
+        );
         IdempotencyProperties props = Objects.requireNonNull(
             idempotencyProperties,
             "idempotencyProperties must not be null"
@@ -539,6 +582,178 @@ public class MurabahaJourneyService {
                 emitAuditEvent(
                     caseId, mandateId, actorId, "AGENT", "PREPARE_CONTRACT",
                     "ALLOWED", savedCase.getShariaRuleVersion(), fapiInteractionId, validTraceparent
+                );
+                return savedCase;
+            }
+        );
+    }
+
+    @Transactional(noRollbackFor = {MurabahaStateConflictException.class, ShariaComplianceException.class})
+    public MurabahaFinancingCase amendMarkup(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String actorId,
+        String caseId,
+        long newMarkupMinor,
+        String currency,
+        String reason
+    ) {
+        String validTraceparent = resolveTraceparent(traceparent);
+        if (killSwitchService != null) {
+            killSwitchService.assertAgentAllowed(actorId);
+        }
+        String normalizedReason = (reason == null || reason.isBlank())
+            ? "Pre-signature markup amendment"
+            : reason.trim();
+        String fp = IdempotencyStore.fingerprint(
+            "amendMarkup:" + actorId + "|" + caseId + "|" + newMarkupMinor + "|" + currency + "|" + normalizedReason
+        );
+        return idempotencyStore.executeScoped(
+            "murabaha:amend-markup:" + actorId,
+            idempotencyKey,
+            fp,
+            MurabahaFinancingCase.class,
+            () -> {
+                MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
+                AgentMandate mandate = requireOwnedMandateForUpdate(financingCase.getMandateId(), actorId);
+
+                if (!financingCase.isPreSignatureMutable()) {
+                    emitAuditEvent(
+                        caseId,
+                        financingCase.getMandateId(),
+                        actorId,
+                        "AGENT",
+                        "AMEND_MARKUP",
+                        "DENIED",
+                        financingCase.getShariaRuleVersion(),
+                        fapiInteractionId,
+                        validTraceparent
+                    );
+                    throw new MurabahaStateConflictException(
+                        "price_locked_after_signature",
+                        "Murabaha sale price and markup are immutable in state "
+                            + financingCase.getStatus() + " (AAOIFI FAS-2/FAS-28)"
+                    );
+                }
+
+                if (!markupAmendmentProperties.isEnabled()) {
+                    emitAuditEvent(
+                        caseId,
+                        financingCase.getMandateId(),
+                        actorId,
+                        "AGENT",
+                        "AMEND_MARKUP",
+                        "DENIED",
+                        financingCase.getShariaRuleVersion(),
+                        fapiInteractionId,
+                        validTraceparent
+                    );
+                    throw new MurabahaStateConflictException(
+                        "markup_amendment_disabled",
+                        "Pre-signature Murabaha markup amendment is disabled by configuration"
+                    );
+                }
+
+                if (newMarkupMinor < 0L) {
+                    throw new IllegalArgumentException("markupMinor must be non-negative");
+                }
+                if (currency == null || currency.isBlank() || !financingCase.getCurrency().equals(currency)) {
+                    throw new IllegalArgumentException(
+                        "Currency mismatch: expected " + financingCase.getCurrency() + " but got " + currency
+                    );
+                }
+                if (financingCase.getCostPriceMinor() > Long.MAX_VALUE - newMarkupMinor) {
+                    throw new IllegalArgumentException("Amended total sale price overflows int64");
+                }
+
+                Instant now = clock.instant();
+                long newTotalSaleMinor = Math.addExact(financingCase.getCostPriceMinor(), newMarkupMinor);
+                long positiveDeltaMinor = Math.max(0L, newTotalSaleMinor - financingCase.getTotalSaleMinor());
+                mandate.authorizePriceAmendment(
+                    "msf:murabaha:request",
+                    financingCase.getCustomerId(),
+                    financingCase.getAssetCategory(),
+                    newTotalSaleMinor,
+                    positiveDeltaMinor,
+                    currency,
+                    now
+                );
+
+                MurabahaFinancingCase.MarkupAmendmentOutcome outcome;
+                try {
+                    outcome = financingCase.amendMarkup(newMarkupMinor, currency, ruleCatalog, now);
+                } catch (ShariaComplianceException ex) {
+                    emitAuditEvent(
+                        caseId,
+                        financingCase.getMandateId(),
+                        actorId,
+                        "AGENT",
+                        "AMEND_MARKUP",
+                        "DENIED",
+                        financingCase.getShariaRuleVersion(),
+                        fapiInteractionId,
+                        validTraceparent
+                    );
+                    throw ex;
+                }
+
+                if (positiveDeltaMinor > 0L) {
+                    mandateRepository.save(mandate);
+                }
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
+
+                String amendmentId = "amd-" + UUID.randomUUID().toString().substring(0, 12);
+                if (markupAmendmentPort != null) {
+                    markupAmendmentPort.recordAmendment(new MurabahaMarkupAmendmentPort.MarkupAmendmentRecord(
+                        amendmentId,
+                        caseId,
+                        savedCase.getMandateId(),
+                        actorId,
+                        outcome.previousMarkupMinor(),
+                        outcome.newMarkupMinor(),
+                        outcome.previousTotalSaleMinor(),
+                        outcome.newTotalSaleMinor(),
+                        savedCase.getCurrency(),
+                        outcome.statusAtAmendment(),
+                        normalizedReason,
+                        idempotencyKey,
+                        now
+                    ));
+                }
+
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("amendmentId", amendmentId);
+                payload.put("caseId", caseId);
+                payload.put("mandateId", savedCase.getMandateId());
+                payload.put("actorId", actorId);
+                payload.put("costPriceMinor", savedCase.getCostPriceMinor());
+                payload.put("previousMarkupMinor", outcome.previousMarkupMinor());
+                payload.put("newMarkupMinor", outcome.newMarkupMinor());
+                payload.put("previousTotalSaleMinor", outcome.previousTotalSaleMinor());
+                payload.put("newTotalSaleMinor", outcome.newTotalSaleMinor());
+                payload.put("currency", savedCase.getCurrency());
+                payload.put("caseStatus", outcome.statusAtAmendment().name());
+                payload.put("reason", normalizedReason);
+                payload.put("amendedAt", now.toString());
+
+                emitConfirmedEvent(
+                    "evt.msf.murabaha.markup-amended.v1",
+                    caseId,
+                    savedCase.getMandateId(),
+                    validTraceparent,
+                    payload
+                );
+                emitAuditEvent(
+                    caseId,
+                    savedCase.getMandateId(),
+                    actorId,
+                    "AGENT",
+                    "AMEND_MARKUP",
+                    "ALLOWED",
+                    savedCase.getShariaRuleVersion(),
+                    fapiInteractionId,
+                    validTraceparent
                 );
                 return savedCase;
             }

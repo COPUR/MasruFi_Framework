@@ -236,6 +236,47 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/msf/murabaha/requests/{caseId}/markup:
+    patch:
+      operationId: amendMurabahaMarkup
+      tags:
+        - MurabahaJourney
+      summary: Amend Murabaha markup before HITL human signature (immutable after signature per AAOIFI FAS-2/FAS-28)
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AmendMurabahaMarkupRequest"
+      responses:
+        "200":
+          description: Pre-signature markup amended idempotently and total sale price recalculated.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MurabahaCaseResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
   /api/v1/msf/murabaha/requests/{caseId}/sign:
     post:
       operationId: signMurabahaContract
@@ -880,6 +921,24 @@ components:
           $ref: "#/components/schemas/Identifier"
         assetAcquisitionRef:
           $ref: "#/components/schemas/Identifier"
+    AmendMurabahaMarkupRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - markupMinor
+        - currency
+      properties:
+        markupMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+        reason:
+          type:
+            - string
+            - "null"
+          maxLength: 500
     HumanSignatureRequest:
       type: object
       additionalProperties: false
