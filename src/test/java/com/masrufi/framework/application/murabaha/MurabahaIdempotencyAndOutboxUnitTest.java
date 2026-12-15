@@ -101,11 +101,11 @@ class MurabahaIdempotencyAndOutboxUnitTest {
             true
         );
         when(outboxRepository.saveAndFlush(any(OutboxEventJpaEntity.class))).thenReturn(savedEntity);
-        when(outboxRepository.findByPartitionKeyOrderByCeTimeAsc(eq("case-101"), any(Pageable.class)))
+        when(outboxRepository.findByPartitionKeyOrderByCeTimeAscCeIdAsc(eq("case-101"), any(Pageable.class)))
             .thenReturn(List.of(savedEntity));
-        when(outboxRepository.findAllByOrderByCeTimeAsc(any(Pageable.class)))
+        when(outboxRepository.findAllByOrderByCeTimeAscCeIdAsc(any(Pageable.class)))
             .thenReturn(List.of(savedEntity));
-        when(outboxRepository.findByMandateIdInOrderByCeTimeAsc(eq(List.of("mnd-101")), any(Pageable.class)))
+        when(outboxRepository.findByMandateIdInOrderByCeTimeAscCeIdAsc(eq(List.of("mnd-101")), any(Pageable.class)))
             .thenReturn(List.of(savedEntity));
 
         MurabahaOutboxProperties outboxProperties = new MurabahaOutboxProperties();
@@ -137,16 +137,16 @@ class MurabahaIdempotencyAndOutboxUnitTest {
         assertEquals(1, adapter.findByMandateIds(List.of("mnd-101")).size());
 
         ArgumentCaptor<Pageable> casePageable = ArgumentCaptor.forClass(Pageable.class);
-        verify(outboxRepository).findByPartitionKeyOrderByCeTimeAsc(eq("case-101"), casePageable.capture());
+        verify(outboxRepository).findByPartitionKeyOrderByCeTimeAscCeIdAsc(eq("case-101"), casePageable.capture());
         assertEquals(0, casePageable.getValue().getPageNumber());
         assertEquals(42, casePageable.getValue().getPageSize());
 
         ArgumentCaptor<Pageable> allPageable = ArgumentCaptor.forClass(Pageable.class);
-        verify(outboxRepository).findAllByOrderByCeTimeAsc(allPageable.capture());
+        verify(outboxRepository).findAllByOrderByCeTimeAscCeIdAsc(allPageable.capture());
         assertEquals(42, allPageable.getValue().getPageSize());
 
         ArgumentCaptor<Pageable> mandatePageable = ArgumentCaptor.forClass(Pageable.class);
-        verify(outboxRepository).findByMandateIdInOrderByCeTimeAsc(eq(List.of("mnd-101")), mandatePageable.capture());
+        verify(outboxRepository).findByMandateIdInOrderByCeTimeAscCeIdAsc(eq(List.of("mnd-101")), mandatePageable.capture());
         assertEquals(42, mandatePageable.getValue().getPageSize());
 
         CompletableFuture<SendResult<String, String>> failedFuture = new CompletableFuture<>();

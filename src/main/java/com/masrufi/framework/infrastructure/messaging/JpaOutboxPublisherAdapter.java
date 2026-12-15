@@ -76,14 +76,14 @@ public class JpaOutboxPublisherAdapter implements OutboxPublishPort {
 
     @Override
     public List<MurabahaOutboxEvent> findByCaseId(String caseId) {
-        return repository.findByPartitionKeyOrderByCeTimeAsc(caseId, queryBound()).stream()
+        return repository.findByPartitionKeyOrderByCeTimeAscCeIdAsc(caseId, queryBound()).stream()
             .map(JpaOutboxPublisherAdapter::toEvent)
             .toList();
     }
 
     @Override
     public List<MurabahaOutboxEvent> findAll() {
-        return repository.findAllByOrderByCeTimeAsc(queryBound()).stream()
+        return repository.findAllByOrderByCeTimeAscCeIdAsc(queryBound()).stream()
             .map(JpaOutboxPublisherAdapter::toEvent)
             .toList();
     }
@@ -93,7 +93,7 @@ public class JpaOutboxPublisherAdapter implements OutboxPublishPort {
         if (mandateIds == null || mandateIds.isEmpty()) {
             return List.of();
         }
-        return repository.findByMandateIdInOrderByCeTimeAsc(mandateIds, queryBound()).stream()
+        return repository.findByMandateIdInOrderByCeTimeAscCeIdAsc(mandateIds, queryBound()).stream()
             .map(JpaOutboxPublisherAdapter::toEvent)
             .toList();
     }

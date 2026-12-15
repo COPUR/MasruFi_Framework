@@ -333,6 +333,7 @@ class MurabahaCloudEventsOutboxIntegrationTest {
             assertEquals(200, byCaseResp.statusCode(), byCaseResp.body());
             JsonNode byCaseEvents = jsonMapper.readTree(byCaseResp.body()).path("events");
             assertEquals(CONFIGURED_QUERY_LIMIT, byCaseEvents.size(), "Case outbox query must be bounded to query-limit");
+            assertDeterministicOrder(byCaseEvents);
             assertTrue(stats.getPrepareStatementCount() <= maxOutboxDbQueries,
                 "findByCaseId DB queries exceeded budget: " + stats.getPrepareStatementCount());
             assertTrue(elapsedMs <= maxOutboxLatencyMs, "findByCaseId latency exceeded budget: " + elapsedMs + "ms");
@@ -346,8 +347,10 @@ class MurabahaCloudEventsOutboxIntegrationTest {
             );
             elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
             assertEquals(200, byAgentResp.statusCode(), byAgentResp.body());
-            assertEquals(CONFIGURED_QUERY_LIMIT, jsonMapper.readTree(byAgentResp.body()).path("events").size(),
+            JsonNode byAgentEvents = jsonMapper.readTree(byAgentResp.body()).path("events");
+            assertEquals(CONFIGURED_QUERY_LIMIT, byAgentEvents.size(),
                 "Mandate-scoped outbox query must be bounded to query-limit");
+            assertDeterministicOrder(byAgentEvents);
             assertTrue(stats.getPrepareStatementCount() <= maxOutboxDbQueries,
                 "findByMandateIds DB queries exceeded budget: " + stats.getPrepareStatementCount());
             assertTrue(elapsedMs <= maxOutboxLatencyMs, "findByMandateIds latency exceeded budget: " + elapsedMs + "ms");
@@ -361,11 +364,31 @@ class MurabahaCloudEventsOutboxIntegrationTest {
             );
             elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
             assertEquals(200, byAuditorResp.statusCode(), byAuditorResp.body());
-            assertEquals(CONFIGURED_QUERY_LIMIT, jsonMapper.readTree(byAuditorResp.body()).path("events").size(),
+            JsonNode byAuditorEvents = jsonMapper.readTree(byAuditorResp.body()).path("events");
+            assertEquals(CONFIGURED_QUERY_LIMIT, byAuditorEvents.size(),
                 "Auditor outbox findAll query must be bounded to query-limit");
+            assertDeterministicOrder(byAuditorEvents);
             assertTrue(stats.getPrepareStatementCount() <= maxOutboxDbQueries,
                 "findAll DB queries exceeded budget: " + stats.getPrepareStatementCount());
             assertTrue(elapsedMs <= maxOutboxLatencyMs, "findAll latency exceeded budget: " + elapsedMs + "ms");
+        }
+    }
+
+    private static void assertDeterministicOrder(JsonNode events) {
+        Instant prevTime = null;
+        String prevId = null;
+        for (JsonNode ev : events) {
+            Instant curTime = Instant.parse(ev.path("ceTime").asText());
+            String curId = ev.path("ceId").asText();
+            if (prevTime != null) {
+                int cmp = prevTime.compareTo(curTime);
+                assertTrue(cmp <= 0, "Expected ascending ceTime order");
+                if (cmp == 0) {
+                    assertTrue(prevId.compareTo(curId) <= 0, "Expected ascending ceId tie-breaker on equal ceTime");
+                }
+            }
+            prevTime = curTime;
+            prevId = curId;
         }
     }
 

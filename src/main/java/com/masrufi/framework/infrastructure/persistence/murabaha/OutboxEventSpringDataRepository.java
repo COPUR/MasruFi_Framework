@@ -7,9 +7,9 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface OutboxEventSpringDataRepository extends JpaRepository<OutboxEventJpaEntity, String> {
 
-    List<OutboxEventJpaEntity> findByPartitionKeyOrderByCeTimeAsc(String partitionKey, Pageable pageable);
+    List<OutboxEventJpaEntity> findByPartitionKeyOrderByCeTimeAscCeIdAsc(String partitionKey, Pageable pageable);
 
-    List<OutboxEventJpaEntity> findAllByOrderByCeTimeAsc(Pageable pageable);
+    List<OutboxEventJpaEntity> findAllByOrderByCeTimeAscCeIdAsc(Pageable pageable);
 
-    List<OutboxEventJpaEntity> findByMandateIdInOrderByCeTimeAsc(Collection<String> mandateIds, Pageable pageable);
+    List<OutboxEventJpaEntity> findByMandateIdInOrderByCeTimeAscCeIdAsc(Collection<String> mandateIds, Pageable pageable);
 }
