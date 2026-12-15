@@ -11,6 +11,7 @@ import com.masrufi.framework.domain.murabaha.journey.MurabahaFinancingCase;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaInstallment;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaStateConflictException;
 import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleCatalog;
+import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleSet;
 import com.masrufi.framework.domain.murabaha.journey.ShariaComplianceException;
 import com.masrufi.framework.domain.murabaha.journey.ShariaScreeningResult;
 import java.security.SecureRandom;
@@ -545,7 +546,7 @@ public class MurabahaJourneyService {
         );
     }
 
-    @Transactional(noRollbackFor = MurabahaStateConflictException.class)
+    @Transactional(noRollbackFor = {MurabahaStateConflictException.class, ShariaComplianceException.class})
     public MurabahaFinancingCase amendMarkup(
         String idempotencyKey,
         String fapiInteractionId,
@@ -580,9 +581,9 @@ public class MurabahaJourneyService {
                     now
                 );
 
-                long previousMarkupMinor;
+                MurabahaCaseStatus preAmendStatus = financingCase.getStatus();
                 try {
-                    previousMarkupMinor = financingCase.amendMarkup(newMarkupMinor, now);
+                    financingCase.assertPreSignatureMarkupAmendable();
                 } catch (MurabahaStateConflictException ex) {
                     emitAuditEvent(
                         caseId, mandateId, actorId, "AGENT", "AMEND_MARKUP",
@@ -591,21 +592,43 @@ public class MurabahaJourneyService {
                     throw ex;
                 }
 
-                long newTotalSaleMinor = financingCase.getTotalSaleMinor();
-                if (newMarkupMinor > previousMarkupMinor) {
-                    long deltaMinor = Math.subtractExact(newMarkupMinor, previousMarkupMinor);
-                    mandate.authorize(
-                        "msf:murabaha:contract",
-                        financingCase.getCustomerId(),
+                if (newMarkupMinor < 0) {
+                    throw new IllegalArgumentException("newMarkupMinor must be non-negative");
+                }
+
+                if (preAmendStatus == MurabahaCaseStatus.SHARIA_APPROVED
+                    || preAmendStatus == MurabahaCaseStatus.PENDING_HUMAN_SIGNATURE) {
+                    ShariaBoardRuleSet ruleSet = ruleCatalog.findByVersion(financingCase.getShariaRuleVersion())
+                        .orElseThrow(() -> new ShariaComplianceException(
+                            "Unknown Sharia board rule version: " + financingCase.getShariaRuleVersion()
+                        ));
+                    ShariaScreeningResult screening = ruleSet.evaluate(
                         financingCase.getAssetCategory(),
-                        newTotalSaleMinor,
-                        financingCase.getCurrency(),
+                        financingCase.getAssetDescription(),
+                        financingCase.getCostPriceMinor(),
+                        newMarkupMinor,
+                        true,
+                        true,
                         now
                     );
-                    mandate.authorizeAndRecordUsage(
+                    if (!screening.approved()) {
+                        emitAuditEvent(
+                            caseId, mandateId, actorId, "AGENT", "AMEND_MARKUP",
+                            "DENIED", financingCase.getShariaRuleVersion(), fapiInteractionId, validTraceparent
+                        );
+                        throw new ShariaComplianceException(String.join("; ", screening.reasons()));
+                    }
+                }
+
+                long existingMarkupMinor = financingCase.getMarkupMinor();
+                if (newMarkupMinor > existingMarkupMinor) {
+                    long deltaMinor = Math.subtractExact(newMarkupMinor, existingMarkupMinor);
+                    long candidateTotalSaleMinor = Math.addExact(financingCase.getCostPriceMinor(), newMarkupMinor);
+                    mandate.authorizeAndRecordIncrease(
                         "msf:murabaha:contract",
                         financingCase.getCustomerId(),
                         financingCase.getAssetCategory(),
+                        candidateTotalSaleMinor,
                         deltaMinor,
                         financingCase.getCurrency(),
                         now
@@ -613,6 +636,7 @@ public class MurabahaJourneyService {
                     mandateRepository.save(mandate);
                 }
 
+                long previousMarkupMinor = financingCase.amendMarkup(newMarkupMinor, now);
                 MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("caseId", caseId);

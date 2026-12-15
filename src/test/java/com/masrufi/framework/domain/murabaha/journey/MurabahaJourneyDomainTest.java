@@ -317,5 +317,50 @@ class MurabahaJourneyDomainTest {
         );
         assertTrue(cancelledCase.cancelOnMandateRevoked());
         assertThrows(MurabahaStateConflictException.class, () -> cancelledCase.amendMarkup(810_000L, FIXED_CLOCK.instant()));
+
+        // AgentMandate authorizeAndRecordIncrease checks newTotalSaleMinor vs per-tx cap and only delta vs daily cap
+        AgentMandate tightMandate = AgentMandate.rehydrate(
+            "mnd-delta-1",
+            "agent-1",
+            "cust-1",
+            Set.of("msf:murabaha:request", "msf:murabaha:contract"),
+            11_000_000L,
+            12_000_000L,
+            11_800_000L,
+            LocalDate.now(FIXED_CLOCK),
+            "AED",
+            Set.of("VEHICLE"),
+            FIXED_CLOCK.instant().plusSeconds(3600),
+            false,
+            0L
+        );
+        tightMandate.authorizeAndRecordIncrease(
+            "msf:murabaha:contract",
+            "cust-1",
+            "VEHICLE",
+            10_850_000L,
+            50_000L,
+            "AED",
+            FIXED_CLOCK.instant()
+        );
+        assertEquals(11_850_000L, tightMandate.getConsumedDailyMinor());
+        assertThrows(MandateViolationException.class, () -> tightMandate.authorizeAndRecordIncrease(
+            "msf:murabaha:contract",
+            "cust-1",
+            "VEHICLE",
+            11_000_000L,
+            200_000L,
+            "AED",
+            FIXED_CLOCK.instant()
+        ));
+        assertThrows(MandateCapExceededException.class, () -> tightMandate.authorizeAndRecordIncrease(
+            "msf:murabaha:contract",
+            "cust-1",
+            "VEHICLE",
+            11_050_000L,
+            50_000L,
+            "AED",
+            FIXED_CLOCK.instant()
+        ));
     }
 }

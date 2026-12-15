@@ -28,6 +28,7 @@ import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -49,6 +50,12 @@ class MurabahaMarkupImmutabilityIntegrationTest {
 
     @Autowired
     private EntityManagerFactory entityManagerFactory;
+
+    @Value("${masrufi.murabaha.markup.io-budget.max-db-queries:14}")
+    private int maxMarkupDbQueries;
+
+    @Value("${masrufi.murabaha.markup.io-budget.max-latency-ms:500}")
+    private long maxMarkupLatencyMs;
 
     private final ObjectMapper jsonMapper = new ObjectMapper();
 
@@ -74,8 +81,8 @@ class MurabahaMarkupImmutabilityIntegrationTest {
                   "agentId": "%s",
                   "customerId": "cust-mk-1",
                   "scopes": ["msf:murabaha:request", "msf:murabaha:screen", "msf:murabaha:contract", "msf:murabaha:schedule"],
-                  "maxFinancingMinor": 25000000,
-                  "dailyAggregateCapMinor": 30000000,
+                  "maxFinancingMinor": 13000000,
+                  "dailyAggregateCapMinor": 13000000,
                   "currency": "AED",
                   "allowedAssetCategories": ["VEHICLE"],
                   "expiresAt": "%s"
@@ -84,6 +91,23 @@ class MurabahaMarkupImmutabilityIntegrationTest {
             HttpResponse<String> mndResp = sendDpop(client, "POST", "/api/v1/msf/mandates", agentToken, AGENT_DPOP_KEY, "mnd-" + agentId, mandateBody);
             assertEquals(201, mndResp.statusCode(), mndResp.body());
             String mandateId = jsonMapper.readTree(mndResp.body()).path("mandateId").asText();
+
+            // Prior request consumes 2,000,000 leaving 11,000,000 daily headroom; main request consumes 10,800,000 leaving 200,000
+            String warmReq = """
+                {
+                  "mandateId": "%s",
+                  "customerId": "cust-mk-1",
+                  "assetCategory": "VEHICLE",
+                  "assetDescription": "EV scooter",
+                  "supplierRef": "sup-1",
+                  "costPriceMinor": 1900000,
+                  "proposedMarkupMinor": 100000,
+                  "currency": "AED",
+                  "installmentCount": 12,
+                  "shariaRuleVersion": "SB-MUR-2026.1"
+                }
+                """.formatted(mandateId);
+            assertEquals(201, sendDpop(client, "POST", "/api/v1/msf/murabaha/requests", agentToken, AGENT_DPOP_KEY, "warm-" + agentId, warmReq).statusCode());
 
             String reqBody = """
                 {
@@ -127,8 +151,19 @@ class MurabahaMarkupImmutabilityIntegrationTest {
             JsonNode amendedJson = jsonMapper.readTree(amendResp.body());
             assertEquals(850_000L, amendedJson.path("markupMinor").asLong());
             assertEquals(10_850_000L, amendedJson.path("totalSaleMinor").asLong());
-            assertTrue(stats.getPrepareStatementCount() <= 14, "Unexpected DB query count: " + stats.getPrepareStatementCount());
-            assertTrue(elapsedMs <= 500L, "Latency exceeded 500ms budget: " + elapsedMs);
+            assertTrue(stats.getPrepareStatementCount() <= maxMarkupDbQueries, "Unexpected DB query count: " + stats.getPrepareStatementCount());
+            assertTrue(elapsedMs <= maxMarkupLatencyMs, "Latency exceeded budget: " + elapsedMs);
+
+            // Delta above remaining daily cap (150k remaining after 10.85M consumed out of 11.0M) fails cleanly; pre-sign decrease succeeds
+            HttpResponse<String> capExceeded = sendDpop(client, "PATCH", "/api/v1/msf/murabaha/requests/" + caseId + "/markup", agentToken, AGENT_DPOP_KEY, "amend-cap-" + agentId, "{\"mandateId\":\"" + mandateId + "\",\"newMarkupMinor\":1100000}");
+            assertEquals(403, capExceeded.statusCode(), capExceeded.body());
+
+            HttpResponse<String> decreaseResp = sendDpop(client, "PATCH", "/api/v1/msf/murabaha/requests/" + caseId + "/markup", agentToken, AGENT_DPOP_KEY, "amend-dec-" + agentId, "{\"mandateId\":\"" + mandateId + "\",\"newMarkupMinor\":750000}");
+            assertEquals(200, decreaseResp.statusCode(), decreaseResp.body());
+            assertEquals(750_000L, jsonMapper.readTree(decreaseResp.body()).path("markupMinor").asLong());
+
+            HttpResponse<String> restoreResp = sendDpop(client, "PATCH", "/api/v1/msf/murabaha/requests/" + caseId + "/markup", agentToken, AGENT_DPOP_KEY, "amend-rest-" + agentId, preBody);
+            assertEquals(200, restoreResp.statusCode(), restoreResp.body());
 
             HttpResponse<String> replayResp = sendDpop(client, "PATCH", "/api/v1/msf/murabaha/requests/" + caseId + "/markup", agentToken, AGENT_DPOP_KEY, "amend-pre-" + agentId, preBody);
             assertEquals(200, replayResp.statusCode(), replayResp.body());
@@ -137,9 +172,11 @@ class MurabahaMarkupImmutabilityIntegrationTest {
             HttpResponse<String> conflictIdem = sendDpop(client, "PATCH", "/api/v1/msf/murabaha/requests/" + caseId + "/markup", agentToken, AGENT_DPOP_KEY, "amend-pre-" + agentId, "{\"mandateId\":\"" + mandateId + "\",\"newMarkupMinor\":860000}");
             assertEquals(409, conflictIdem.statusCode(), conflictIdem.body());
 
-            // 4. Screen -> Prepare Contract -> HITL Sign
+            // 4. Screen -> Prepare Contract -> Reject Sharia maxMarkupBps (>25% = 2.6M on 10M cost) with 422 -> HITL Sign
             assertEquals(200, sendDpop(client, "POST", "/api/v1/msf/murabaha/requests/" + caseId + "/screen", agentToken, AGENT_DPOP_KEY, "scr-" + agentId, "{\"mandateId\":\"" + mandateId + "\",\"supplierOwnershipVerified\":true,\"fixedNonCompoundingPrice\":true}").statusCode());
             assertEquals(200, sendDpop(client, "POST", "/api/v1/msf/murabaha/requests/" + caseId + "/contract", agentToken, AGENT_DPOP_KEY, "ctr-" + agentId, "{\"mandateId\":\"" + mandateId + "\",\"assetAcquisitionRef\":\"acq-" + agentId + "\"}").statusCode());
+            HttpResponse<String> shariaExceeded = sendDpop(client, "PATCH", "/api/v1/msf/murabaha/requests/" + caseId + "/markup", agentToken, AGENT_DPOP_KEY, "amend-bps-" + agentId, "{\"mandateId\":\"" + mandateId + "\",\"newMarkupMinor\":2600000}");
+            assertEquals(422, shariaExceeded.statusCode(), shariaExceeded.body());
             assertEquals(200, sendDpop(client, "POST", "/api/v1/msf/murabaha/requests/" + caseId + "/sign", signerToken, SIGNER_DPOP_KEY, "sgn-" + agentId, "{\"humanSignerId\":\"human-signer-mk\",\"signatureReference\":\"sig-mk-1\",\"approved\":true}").statusCode());
 
             // 5. Post-signature amendment fails with 409 price_locked_after_signature, keeps price intact, and emits DENIED audit event

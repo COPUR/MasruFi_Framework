@@ -272,13 +272,9 @@ public class MurabahaFinancingCase {
     }
 
     /**
-     * Amends pre-signature Murabaha markup; once signed or terminal, price and markup are Sharia-locked.
+     * Asserts that the case has not crossed human signature or entered a terminal state.
      */
-    public long amendMarkup(long newMarkupMinor, Instant amendedAt) {
-        Objects.requireNonNull(amendedAt, "amendedAt must not be null");
-        if (newMarkupMinor < 0) {
-            throw new IllegalArgumentException("newMarkupMinor must be non-negative");
-        }
+    public void assertPreSignatureMarkupAmendable() {
         if (status != MurabahaCaseStatus.REQUESTED
             && status != MurabahaCaseStatus.SHARIA_APPROVED
             && status != MurabahaCaseStatus.PENDING_HUMAN_SIGNATURE) {
@@ -288,6 +284,17 @@ public class MurabahaFinancingCase {
                     + status + ")"
             );
         }
+    }
+
+    /**
+     * Amends pre-signature Murabaha markup; once signed or terminal, price and markup are Sharia-locked.
+     */
+    public long amendMarkup(long newMarkupMinor, Instant amendedAt) {
+        Objects.requireNonNull(amendedAt, "amendedAt must not be null");
+        if (newMarkupMinor < 0) {
+            throw new IllegalArgumentException("newMarkupMinor must be non-negative");
+        }
+        assertPreSignatureMarkupAmendable();
         long previousMarkup = this.markupMinor;
         this.markupMinor = newMarkupMinor;
         this.totalSaleMinor = Math.addExact(this.costPriceMinor, newMarkupMinor);
