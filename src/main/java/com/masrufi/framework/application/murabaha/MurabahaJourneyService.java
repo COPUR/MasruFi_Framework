@@ -14,6 +14,7 @@ import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleCatalog;
 import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleSet;
 import com.masrufi.framework.domain.murabaha.journey.ShariaComplianceException;
 import com.masrufi.framework.domain.murabaha.journey.ShariaScreeningResult;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
@@ -57,6 +58,8 @@ public class MurabahaJourneyService {
     private final IdempotencyStore idempotencyStore;
     private final MurabahaRepaymentLedgerPort repaymentLedger;
     private final AgentKillSwitchService killSwitchService;
+    private final MurabahaAssetOwnershipProperties assetOwnershipProperties;
+    private final MeterRegistry meterRegistry;
 
     @Autowired
     public MurabahaJourneyService(
@@ -69,7 +72,9 @@ public class MurabahaJourneyService {
         ObjectProvider<Clock> clockProvider,
         ObjectProvider<MurabahaRepaymentLedgerPort> repaymentLedgerProvider,
         ObjectProvider<IdempotencyProperties> idempotencyPropertiesProvider,
-        ObjectProvider<AgentKillSwitchService> killSwitchServiceProvider
+        ObjectProvider<AgentKillSwitchService> killSwitchServiceProvider,
+        ObjectProvider<MurabahaAssetOwnershipProperties> assetOwnershipPropertiesProvider,
+        ObjectProvider<MeterRegistry> meterRegistryProvider
     ) {
         this(
             ruleCatalog,
@@ -83,7 +88,11 @@ public class MurabahaJourneyService {
             idempotencyPropertiesProvider != null
                 ? idempotencyPropertiesProvider.getIfAvailable(IdempotencyProperties::new)
                 : new IdempotencyProperties(),
-            killSwitchServiceProvider != null ? killSwitchServiceProvider.getIfAvailable() : null
+            killSwitchServiceProvider != null ? killSwitchServiceProvider.getIfAvailable() : null,
+            assetOwnershipPropertiesProvider != null
+                ? assetOwnershipPropertiesProvider.getIfAvailable(MurabahaAssetOwnershipProperties::new)
+                : new MurabahaAssetOwnershipProperties(),
+            meterRegistryProvider != null ? meterRegistryProvider.getIfAvailable() : null
         );
     }
 
@@ -190,6 +199,36 @@ public class MurabahaJourneyService {
         IdempotencyProperties idempotencyProperties,
         AgentKillSwitchService killSwitchService
     ) {
+        this(
+            ruleCatalog,
+            mandateRepository,
+            caseRepository,
+            outboxPublisher,
+            idempotencyRepository,
+            objectMapper,
+            clock,
+            repaymentLedger,
+            idempotencyProperties,
+            killSwitchService,
+            new MurabahaAssetOwnershipProperties(),
+            null
+        );
+    }
+
+    private MurabahaJourneyService(
+        ShariaBoardRuleCatalog ruleCatalog,
+        AgentMandateRepositoryPort mandateRepository,
+        MurabahaCaseRepositoryPort caseRepository,
+        OutboxPublishPort outboxPublisher,
+        IdempotencyRepositoryPort idempotencyRepository,
+        ObjectMapper objectMapper,
+        Clock clock,
+        MurabahaRepaymentLedgerPort repaymentLedger,
+        IdempotencyProperties idempotencyProperties,
+        AgentKillSwitchService killSwitchService,
+        MurabahaAssetOwnershipProperties assetOwnershipProperties,
+        MeterRegistry meterRegistry
+    ) {
         this.ruleCatalog = Objects.requireNonNull(ruleCatalog, "ruleCatalog must not be null");
         this.mandateRepository = Objects.requireNonNull(mandateRepository, "mandateRepository must not be null");
         this.caseRepository = Objects.requireNonNull(caseRepository, "caseRepository must not be null");
@@ -198,6 +237,11 @@ public class MurabahaJourneyService {
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.repaymentLedger = repaymentLedger;
         this.killSwitchService = killSwitchService;
+        this.assetOwnershipProperties = Objects.requireNonNull(
+            assetOwnershipProperties,
+            "assetOwnershipProperties must not be null"
+        );
+        this.meterRegistry = meterRegistry;
         IdempotencyProperties props = Objects.requireNonNull(
             idempotencyProperties,
             "idempotencyProperties must not be null"
@@ -489,7 +533,67 @@ public class MurabahaJourneyService {
         );
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = MurabahaStateConflictException.class)
+    public MurabahaFinancingCase recordFinancierAssetOwnership(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String actorId,
+        String caseId,
+        String mandateId,
+        boolean financierOwned,
+        String assetAcquisitionRef,
+        String ownershipEvidenceRef
+    ) {
+        String validTraceparent = resolveTraceparent(traceparent);
+        if (killSwitchService != null) {
+            killSwitchService.assertAgentAllowed(actorId);
+        }
+        String fp = IdempotencyStore.fingerprint(
+            "asset-ownership:" + actorId + "|" + caseId + "|" + mandateId + "|" + financierOwned
+                + "|" + assetAcquisitionRef + "|" + ownershipEvidenceRef
+        );
+        return idempotencyStore.executeScoped(
+            "murabaha:asset-ownership:" + actorId,
+            idempotencyKey,
+            fp,
+            MurabahaFinancingCase.class,
+            () -> {
+                MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
+                AgentMandate mandate = requireCaseMandateForUpdate(financingCase, mandateId, actorId);
+                Instant now = clock.instant();
+                mandate.authorize(
+                    "msf:murabaha:contract",
+                    financingCase.getCustomerId(),
+                    financingCase.getAssetCategory(),
+                    0L,
+                    financingCase.getCurrency(),
+                    now
+                );
+                financingCase.recordFinancierAssetOwnership(
+                    financierOwned,
+                    assetAcquisitionRef,
+                    ownershipEvidenceRef,
+                    now
+                );
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
+                emitAuditEvent(
+                    caseId,
+                    mandateId,
+                    actorId,
+                    "AGENT",
+                    "RECORD_ASSET_OWNERSHIP",
+                    financierOwned ? "ALLOWED" : "DENIED",
+                    savedCase.getShariaRuleVersion(),
+                    fapiInteractionId,
+                    validTraceparent
+                );
+                return savedCase;
+            }
+        );
+    }
+
+    @Transactional(noRollbackFor = MurabahaStateConflictException.class)
     public MurabahaFinancingCase prepareContract(
         String idempotencyKey,
         String fapiInteractionId,
@@ -514,22 +618,42 @@ public class MurabahaJourneyService {
             () -> {
                 MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
                 AgentMandate mandate = requireCaseMandateForUpdate(financingCase, mandateId, actorId);
+                Instant now = clock.instant();
                 mandate.authorize(
                     "msf:murabaha:contract",
                     financingCase.getCustomerId(),
                     financingCase.getAssetCategory(),
                     0L,
                     financingCase.getCurrency(),
-                    clock.instant()
+                    now
                 );
 
-                financingCase.prepareContract(assetAcquisitionRef);
+                if (meterRegistry != null) {
+                    meterRegistry.counter("msf.murabaha.asset_ownership.checks").increment();
+                }
+                try {
+                    financingCase.prepareContract(
+                        assetAcquisitionRef,
+                        assetOwnershipProperties.isEnabled(),
+                        assetOwnershipProperties.isRequirePriorStep(),
+                        now
+                    );
+                } catch (MurabahaStateConflictException ex) {
+                    if (meterRegistry != null) {
+                        meterRegistry.counter("msf.murabaha.asset_ownership.denied", "code", ex.getCode()).increment();
+                    }
+                    emitAuditEvent(
+                        caseId, mandateId, actorId, "AGENT", "PREPARE_CONTRACT",
+                        "DENIED", financingCase.getShariaRuleVersion(), fapiInteractionId, validTraceparent
+                    );
+                    throw ex;
+                }
                 MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
 
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("caseId", caseId);
                 payload.put("mandateId", mandateId);
-                payload.put("assetAcquisitionRef", assetAcquisitionRef);
+                payload.put("assetAcquisitionRef", savedCase.getAssetAcquisitionRef());
                 payload.put("costPriceMinor", savedCase.getCostPriceMinor());
                 payload.put("markupMinor", savedCase.getMarkupMinor());
                 payload.put("totalSaleMinor", savedCase.getTotalSaleMinor());

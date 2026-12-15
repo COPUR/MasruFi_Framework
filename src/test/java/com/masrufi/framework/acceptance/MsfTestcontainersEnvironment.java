@@ -94,6 +94,7 @@ public final class MsfTestcontainersEnvironment {
         registry.add("masrufi.outbox.kafka.enabled", () -> "true");
         registry.add("masrufi.kill-switch.enabled", () -> "true");
         registry.add("masrufi.product-family-boundary.enabled", () -> "true");
+        registry.add("masrufi.murabaha.asset-ownership.enabled", () -> "true");
     }
 
     public static KafkaConsumer<String, String> newEventsConsumer() {

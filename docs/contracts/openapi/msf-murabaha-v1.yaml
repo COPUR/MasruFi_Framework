@@ -202,6 +202,40 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/UnprocessableEntity"
+  /api/v1/msf/murabaha/requests/{caseId}/asset-ownership:
+    post:
+      operationId: recordFinancierAssetOwnership
+      tags:
+        - MurabahaJourney
+      summary: Step 2b - Record financier asset ownership prior to Murabaha contract preparation
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecordAssetOwnershipRequest"
+      responses:
+        "200":
+          description: Financier asset ownership status recorded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MurabahaCaseResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/v1/msf/murabaha/requests/{caseId}/contract:
     post:
       operationId: prepareMurabahaContract
@@ -905,17 +939,46 @@ components:
           type: boolean
         fixedNonCompoundingPrice:
           type: boolean
+    RecordAssetOwnershipRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - mandateId
+        - financierOwned
+      properties:
+        mandateId:
+          $ref: "#/components/schemas/Identifier"
+        financierOwned:
+          type: boolean
+        assetAcquisitionRef:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          maxLength: 64
+          pattern: "^[a-zA-Z0-9._:-]{1,64}$"
+        ownershipEvidenceRef:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          maxLength: 64
+          pattern: "^[a-zA-Z0-9._:-]{1,64}$"
     PrepareMurabahaContractRequest:
       type: object
       additionalProperties: false
       required:
         - mandateId
-        - assetAcquisitionRef
       properties:
         mandateId:
           $ref: "#/components/schemas/Identifier"
         assetAcquisitionRef:
-          $ref: "#/components/schemas/Identifier"
+          type:
+            - string
+            - "null"
+          minLength: 1
+          maxLength: 64
+          pattern: "^[a-zA-Z0-9._:-]{1,64}$"
     AmendMarkupRequest:
       type: object
       additionalProperties: false
@@ -1152,6 +1215,17 @@ components:
           type:
             - string
             - "null"
+        financierAssetOwned:
+          type: boolean
+        assetOwnershipEvidenceRef:
+          type:
+            - string
+            - "null"
+        assetOwnershipRecordedAt:
+          type:
+            - string
+            - "null"
+          format: date-time
         humanSignerId:
           type:
             - string

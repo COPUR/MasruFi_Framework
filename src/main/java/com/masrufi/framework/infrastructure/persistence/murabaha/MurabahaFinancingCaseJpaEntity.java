@@ -98,6 +98,15 @@ public class MurabahaFinancingCaseJpaEntity implements Persistable<String> {
     @Column(name = "markup_amendment_count", nullable = false)
     private int markupAmendmentCount;
 
+    @Column(name = "financier_asset_owned", nullable = false)
+    private boolean financierAssetOwned;
+
+    @Column(name = "asset_ownership_recorded_at")
+    private Instant assetOwnershipRecordedAt;
+
+    @Column(name = "asset_ownership_evidence_ref", length = 128)
+    private String assetOwnershipEvidenceRef;
+
     @Version
     @Column(name = "version", nullable = false)
     private long version;
@@ -175,6 +184,49 @@ public class MurabahaFinancingCaseJpaEntity implements Persistable<String> {
         long version,
         boolean isNew
     ) {
+        this(
+            caseId, mandateId, customerId, assetCategory, assetDescription, supplierRef,
+            costPriceMinor, markupMinor, totalSaleMinor, currency, installmentCount,
+            shariaRuleVersion, status, screeningNotesJson, assetAcquisitionRef, humanSignerId,
+            signatureReference, signedAt, humanSignatureRecorded, installmentsJson,
+            settledAt, settlementAmountMinor, settlementPenaltyMinor, earlySettlement,
+            markupAmendedAt, markupAmendmentCount, false, null, null, version, isNew
+        );
+    }
+
+    public MurabahaFinancingCaseJpaEntity(
+        String caseId,
+        String mandateId,
+        String customerId,
+        String assetCategory,
+        String assetDescription,
+        String supplierRef,
+        long costPriceMinor,
+        long markupMinor,
+        long totalSaleMinor,
+        String currency,
+        int installmentCount,
+        String shariaRuleVersion,
+        MurabahaCaseStatus status,
+        String screeningNotesJson,
+        String assetAcquisitionRef,
+        String humanSignerId,
+        String signatureReference,
+        Instant signedAt,
+        boolean humanSignatureRecorded,
+        String installmentsJson,
+        Instant settledAt,
+        Long settlementAmountMinor,
+        long settlementPenaltyMinor,
+        boolean earlySettlement,
+        Instant markupAmendedAt,
+        int markupAmendmentCount,
+        boolean financierAssetOwned,
+        Instant assetOwnershipRecordedAt,
+        String assetOwnershipEvidenceRef,
+        long version,
+        boolean isNew
+    ) {
         this.caseId = caseId;
         this.mandateId = mandateId;
         this.customerId = customerId;
@@ -201,6 +253,9 @@ public class MurabahaFinancingCaseJpaEntity implements Persistable<String> {
         this.earlySettlement = earlySettlement;
         this.markupAmendedAt = markupAmendedAt;
         this.markupAmendmentCount = markupAmendmentCount;
+        this.financierAssetOwned = financierAssetOwned;
+        this.assetOwnershipRecordedAt = assetOwnershipRecordedAt;
+        this.assetOwnershipEvidenceRef = assetOwnershipEvidenceRef;
         this.version = version;
         this.isNew = isNew;
     }
@@ -323,6 +378,18 @@ public class MurabahaFinancingCaseJpaEntity implements Persistable<String> {
 
     public int getMarkupAmendmentCount() {
         return markupAmendmentCount;
+    }
+
+    public boolean isFinancierAssetOwned() {
+        return financierAssetOwned;
+    }
+
+    public Instant getAssetOwnershipRecordedAt() {
+        return assetOwnershipRecordedAt;
+    }
+
+    public String getAssetOwnershipEvidenceRef() {
+        return assetOwnershipEvidenceRef;
     }
 
     public long getVersion() {

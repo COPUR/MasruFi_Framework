@@ -38,6 +38,9 @@ public class MurabahaFinancingCase {
     private boolean earlySettlement;
     private Instant markupAmendedAt;
     private int markupAmendmentCount;
+    private boolean financierAssetOwned;
+    private Instant assetOwnershipRecordedAt;
+    private String assetOwnershipEvidenceRef;
     private long version;
 
     private MurabahaFinancingCase(
@@ -195,6 +198,47 @@ public class MurabahaFinancingCase {
         int markupAmendmentCount,
         long version
     ) {
+        return rehydrate(
+            caseId, mandateId, customerId, assetCategory, assetDescription, supplierRef,
+            costPriceMinor, markupMinor, currency, installmentCount, shariaRuleVersion,
+            status, screeningNotes, assetAcquisitionRef, humanSignerId, signatureReference,
+            signedAt, humanSignatureRecorded, installments, settledAt, settlementAmountMinor,
+            settlementPenaltyMinor, earlySettlement, markupAmendedAt, markupAmendmentCount,
+            false, null, null, version
+        );
+    }
+
+    public static MurabahaFinancingCase rehydrate(
+        String caseId,
+        String mandateId,
+        String customerId,
+        String assetCategory,
+        String assetDescription,
+        String supplierRef,
+        long costPriceMinor,
+        long markupMinor,
+        String currency,
+        int installmentCount,
+        String shariaRuleVersion,
+        MurabahaCaseStatus status,
+        List<String> screeningNotes,
+        String assetAcquisitionRef,
+        String humanSignerId,
+        String signatureReference,
+        Instant signedAt,
+        boolean humanSignatureRecorded,
+        List<MurabahaInstallment> installments,
+        Instant settledAt,
+        Long settlementAmountMinor,
+        long settlementPenaltyMinor,
+        boolean earlySettlement,
+        Instant markupAmendedAt,
+        int markupAmendmentCount,
+        boolean financierAssetOwned,
+        Instant assetOwnershipRecordedAt,
+        String assetOwnershipEvidenceRef,
+        long version
+    ) {
         MurabahaFinancingCase financingCase = new MurabahaFinancingCase(
             caseId,
             mandateId,
@@ -222,6 +266,9 @@ public class MurabahaFinancingCase {
         financingCase.earlySettlement = earlySettlement;
         financingCase.markupAmendedAt = markupAmendedAt;
         financingCase.markupAmendmentCount = markupAmendmentCount;
+        financingCase.financierAssetOwned = financierAssetOwned;
+        financingCase.assetOwnershipRecordedAt = assetOwnershipRecordedAt;
+        financingCase.assetOwnershipEvidenceRef = assetOwnershipEvidenceRef;
         financingCase.version = version;
         return financingCase;
     }
@@ -260,14 +307,79 @@ public class MurabahaFinancingCase {
         return result;
     }
 
+    public void recordFinancierAssetOwnership(
+        boolean financierOwned,
+        String assetAcquisitionRef,
+        String ownershipEvidenceRef,
+        Instant recordedAt
+    ) {
+        Objects.requireNonNull(recordedAt, "recordedAt must not be null");
+        if (status != MurabahaCaseStatus.SHARIA_APPROVED) {
+            throw new MurabahaStateConflictException(
+                "sharia_approval_required",
+                "Sharia screening must be APPROVED before recording financier asset ownership"
+            );
+        }
+        this.financierAssetOwned = financierOwned;
+        this.assetOwnershipRecordedAt = recordedAt;
+        this.assetOwnershipEvidenceRef = (ownershipEvidenceRef == null || ownershipEvidenceRef.isBlank())
+            ? null
+            : ownershipEvidenceRef.trim();
+        if (financierOwned && assetAcquisitionRef != null && !assetAcquisitionRef.isBlank()) {
+            this.assetAcquisitionRef = assetAcquisitionRef.trim();
+        } else if (!financierOwned) {
+            this.assetAcquisitionRef = null;
+        }
+    }
+
     public void prepareContract(String assetAcquisitionRef) {
+        prepareContract(assetAcquisitionRef, true, false, Instant.now());
+    }
+
+    public void prepareContract(
+        String requestedAssetAcquisitionRef,
+        boolean ownershipCheckEnabled,
+        boolean requirePriorStep,
+        Instant evaluatedAt
+    ) {
+        Objects.requireNonNull(evaluatedAt, "evaluatedAt must not be null");
         if (status != MurabahaCaseStatus.SHARIA_APPROVED) {
             throw new MurabahaStateConflictException(
                 "sharia_approval_required",
                 "Sharia screening must be APPROVED before contract preparation"
             );
         }
-        this.assetAcquisitionRef = requireNonBlank(assetAcquisitionRef, "assetAcquisitionRef");
+        String resolvedAcquisitionRef = (requestedAssetAcquisitionRef != null && !requestedAssetAcquisitionRef.isBlank())
+            ? requestedAssetAcquisitionRef.trim()
+            : this.assetAcquisitionRef;
+        if (ownershipCheckEnabled) {
+            if (this.assetOwnershipRecordedAt != null && !this.financierAssetOwned) {
+                throw new MurabahaStateConflictException(
+                    "asset_ownership_required",
+                    "Financier does not own the asset; Murabaha contract preparation blocked (bay' ma la yamlik)"
+                );
+            }
+            if (requirePriorStep && !this.financierAssetOwned) {
+                throw new MurabahaStateConflictException(
+                    "asset_ownership_required",
+                    "Financier asset ownership must be recorded prior to Murabaha contract preparation"
+                );
+            }
+            if (!this.financierAssetOwned && (resolvedAcquisitionRef == null || resolvedAcquisitionRef.isBlank())) {
+                throw new MurabahaStateConflictException(
+                    "asset_ownership_required",
+                    "Financier must own the asset before Murabaha contract preparation (bay' ma la yamlik)"
+                );
+            }
+            if (!this.financierAssetOwned) {
+                this.financierAssetOwned = true;
+                this.assetOwnershipRecordedAt = evaluatedAt;
+                if (this.assetOwnershipEvidenceRef == null) {
+                    this.assetOwnershipEvidenceRef = resolvedAcquisitionRef;
+                }
+            }
+        }
+        this.assetAcquisitionRef = requireNonBlank(resolvedAcquisitionRef, "assetAcquisitionRef");
         this.status = MurabahaCaseStatus.PENDING_HUMAN_SIGNATURE;
     }
 
@@ -608,6 +720,18 @@ public class MurabahaFinancingCase {
 
     public int getMarkupAmendmentCount() {
         return markupAmendmentCount;
+    }
+
+    public boolean isFinancierAssetOwned() {
+        return financierAssetOwned;
+    }
+
+    public Instant getAssetOwnershipRecordedAt() {
+        return assetOwnershipRecordedAt;
+    }
+
+    public String getAssetOwnershipEvidenceRef() {
+        return assetOwnershipEvidenceRef;
     }
 
     public long getVersion() {

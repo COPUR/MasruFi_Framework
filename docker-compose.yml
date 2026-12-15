@@ -50,6 +50,7 @@ services:
       FAPI2_AUDIENCE: ${FAPI2_AUDIENCE:-https://api.masrufi.example}
       MSF_KILL_SWITCH_ENABLED: ${MSF_KILL_SWITCH_ENABLED:-true}
       MSF_PRODUCT_FAMILY_BOUNDARY_ENABLED: ${MSF_PRODUCT_FAMILY_BOUNDARY_ENABLED:-true}
+      MSF_ASSET_OWNERSHIP_ENABLED: ${MSF_ASSET_OWNERSHIP_ENABLED:-true}
     depends_on:
       postgres:
         condition: service_healthy

@@ -199,6 +199,37 @@ public class MurabahaJourneyController {
     }
 
     @PostMapping(
+        path = "/murabaha/requests/{caseId}/asset-ownership",
+        consumes = MediaType.APPLICATION_JSON_VALUE,
+        produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    @PreAuthorize("hasRole('MSF_AGENT')")
+    public ResponseEntity<MurabahaJourneyDtos.MurabahaCaseResponse> recordAssetOwnership(
+        Authentication authentication,
+        @PathVariable("caseId") String caseId,
+        @RequestHeader("X-FAPI-Interaction-ID") String fapiInteractionId,
+        @RequestHeader("Idempotency-Key") String idempotencyKey,
+        @RequestHeader(value = "traceparent", required = false) String traceparent,
+        @Valid @RequestBody MurabahaJourneyDtos.RecordAssetOwnershipRequest request
+    ) {
+        HttpHeaders headers = correlationHeaders(fapiInteractionId, traceparent);
+        MurabahaFinancingCase updated = journeyService.recordFinancierAssetOwnership(
+            idempotencyKey,
+            fapiInteractionId,
+            headers.getFirst("traceparent"),
+            authentication.getName(),
+            caseId,
+            request.mandateId(),
+            request.financierOwned(),
+            request.assetAcquisitionRef(),
+            request.ownershipEvidenceRef()
+        );
+        return ResponseEntity.ok()
+            .headers(headers)
+            .body(MurabahaJourneyDtos.MurabahaCaseResponse.from(updated));
+    }
+
+    @PostMapping(
         path = "/murabaha/requests/{caseId}/contract",
         consumes = MediaType.APPLICATION_JSON_VALUE,
         produces = MediaType.APPLICATION_JSON_VALUE

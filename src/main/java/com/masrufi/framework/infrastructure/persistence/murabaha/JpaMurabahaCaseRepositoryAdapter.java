@@ -57,6 +57,9 @@ public class JpaMurabahaCaseRepositoryAdapter implements MurabahaCaseRepositoryP
             c.isEarlySettlement(),
             c.getMarkupAmendedAt(),
             c.getMarkupAmendmentCount(),
+            c.isFinancierAssetOwned(),
+            c.getAssetOwnershipRecordedAt(),
+            c.getAssetOwnershipEvidenceRef(),
             c.getVersion(),
             isNew
         );
@@ -107,6 +110,9 @@ public class JpaMurabahaCaseRepositoryAdapter implements MurabahaCaseRepositoryP
             e.isEarlySettlement(),
             e.getMarkupAmendedAt(),
             e.getMarkupAmendmentCount(),
+            e.isFinancierAssetOwned(),
+            e.getAssetOwnershipRecordedAt(),
+            e.getAssetOwnershipEvidenceRef(),
             e.getVersion()
         );
     }

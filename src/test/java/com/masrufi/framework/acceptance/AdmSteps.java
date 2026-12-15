@@ -161,12 +161,52 @@ public class AdmSteps {
 
     @Given("the request for case {string} has passed Sharia screening without recorded asset ownership")
     public void requestPassedScreeningWithoutOwnership(String caseRef) {
-        throw new TestAbortedException("Deferred under Wave 1 v0.1 ADM freeze");
+        String mandateId = state.resolveMandateId(state.getCurrentMandateAlias());
+        String agentId = state.getLastAgentId();
+        String createBody = MurabahaCaseBuilder.aMurabahaCase()
+            .mandateId(mandateId)
+            .asset("car")
+            .cost("100000.00", "AED")
+            .markupMinor(800_000L)
+            .installments(24)
+            .shariaRuleVersion(state.getActiveRuleVersion())
+            .buildCreateRequestJson();
+        HttpResponse<String> reqResp = state.post(
+            "/api/v1/msf/murabaha/requests",
+            agentId,
+            "MSF_AGENT",
+            state.scopedKey("own-req-" + caseRef),
+            createBody
+        );
+        assertEquals(201, reqResp.statusCode(), reqResp.body());
+        String caseId = state.getLastResponseJson().path("caseId").asText();
+        state.getCaseAliases().put(caseRef, caseId);
+        state.setCurrentCaseId(caseId);
+
+        String screenBody = MurabahaCaseBuilder.aMurabahaCase().mandateId(mandateId).buildScreenRequestJson();
+        HttpResponse<String> screenResp = state.post(
+            "/api/v1/msf/murabaha/requests/" + caseId + "/screen",
+            agentId,
+            "MSF_AGENT",
+            state.scopedKey("own-scr-" + caseRef),
+            screenBody
+        );
+        assertEquals(200, screenResp.statusCode(), screenResp.body());
+        assertEquals("SHARIA_APPROVED", state.getLastResponseJson().path("status").asText());
     }
 
     @When("the murabaha contract is prepared for case {string}")
     public void murabahaContractPreparedForCase(String caseRef) {
-        throw new TestAbortedException("Deferred under Wave 1 v0.1 ADM freeze");
+        String caseId = state.resolveCaseId(caseRef);
+        String mandateId = state.resolveMandateId(state.getCurrentMandateAlias());
+        String body = "{\"mandateId\":\"" + mandateId + "\"}";
+        state.post(
+            "/api/v1/msf/murabaha/requests/" + caseId + "/contract",
+            state.getLastAgentId(),
+            "MSF_AGENT",
+            state.scopedKey("own-ctr-" + caseRef),
+            body
+        );
     }
 
     @Then("the screening decision records rule catalogue version {string}")
