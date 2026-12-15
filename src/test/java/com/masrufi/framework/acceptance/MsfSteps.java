@@ -63,7 +63,8 @@ public class MsfSteps {
         boolean isActiveAdmG = tags.contains("@adm-g") && tags.contains("@mvp-v0.1");
         boolean isActiveKillSwitch = tags.contains("@adm-prelim") && tags.contains("@kill-switch");
         boolean isActivePriceLock = tags.contains("@adm-b") && tags.contains("@price-lock");
-        if (hasAdmTag && !isActiveAdmG && !isActiveKillSwitch && !isActivePriceLock) {
+        boolean isActiveCloudEvents = tags.contains("@adm-c") && tags.contains("@p0");
+        if (hasAdmTag && !isActiveAdmG && !isActiveKillSwitch && !isActivePriceLock && !isActiveCloudEvents) {
             throw new TestAbortedException(
                 "Deferred ADM phase under Wave 1 v0.1 freeze (only @adm-g @mvp-v0.1 active)"
             );
