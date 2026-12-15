@@ -545,6 +545,95 @@ public class MurabahaJourneyService {
         );
     }
 
+    @Transactional(noRollbackFor = MurabahaStateConflictException.class)
+    public MurabahaFinancingCase amendMarkup(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String actorId,
+        String caseId,
+        String mandateId,
+        long newMarkupMinor
+    ) {
+        String validTraceparent = resolveTraceparent(traceparent);
+        if (killSwitchService != null) {
+            killSwitchService.assertAgentAllowed(actorId);
+        }
+        String fp = IdempotencyStore.fingerprint(
+            "markup:" + actorId + "|" + caseId + "|" + mandateId + "|" + newMarkupMinor
+        );
+        return idempotencyStore.executeScoped(
+            "murabaha:markup:" + actorId,
+            idempotencyKey,
+            fp,
+            MurabahaFinancingCase.class,
+            () -> {
+                MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
+                AgentMandate mandate = requireCaseMandateForUpdate(financingCase, mandateId, actorId);
+                Instant now = clock.instant();
+                mandate.authorize(
+                    "msf:murabaha:contract",
+                    financingCase.getCustomerId(),
+                    financingCase.getAssetCategory(),
+                    0L,
+                    financingCase.getCurrency(),
+                    now
+                );
+
+                long previousMarkupMinor;
+                try {
+                    previousMarkupMinor = financingCase.amendMarkup(newMarkupMinor, now);
+                } catch (MurabahaStateConflictException ex) {
+                    emitAuditEvent(
+                        caseId, mandateId, actorId, "AGENT", "AMEND_MARKUP",
+                        "DENIED", financingCase.getShariaRuleVersion(), fapiInteractionId, validTraceparent
+                    );
+                    throw ex;
+                }
+
+                long newTotalSaleMinor = financingCase.getTotalSaleMinor();
+                if (newMarkupMinor > previousMarkupMinor) {
+                    long deltaMinor = Math.subtractExact(newMarkupMinor, previousMarkupMinor);
+                    mandate.authorize(
+                        "msf:murabaha:contract",
+                        financingCase.getCustomerId(),
+                        financingCase.getAssetCategory(),
+                        newTotalSaleMinor,
+                        financingCase.getCurrency(),
+                        now
+                    );
+                    mandate.authorizeAndRecordUsage(
+                        "msf:murabaha:contract",
+                        financingCase.getCustomerId(),
+                        financingCase.getAssetCategory(),
+                        deltaMinor,
+                        financingCase.getCurrency(),
+                        now
+                    );
+                    mandateRepository.save(mandate);
+                }
+
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("caseId", caseId);
+                payload.put("mandateId", mandateId);
+                payload.put("previousMarkupMinor", previousMarkupMinor);
+                payload.put("newMarkupMinor", savedCase.getMarkupMinor());
+                payload.put("totalSaleMinor", savedCase.getTotalSaleMinor());
+                payload.put("currency", savedCase.getCurrency());
+                payload.put("amendmentCount", savedCase.getMarkupAmendmentCount());
+                payload.put("amendedAt", now.toString());
+
+                emitConfirmedEvent("evt.msf.murabaha.markup-amended.v1", caseId, mandateId, validTraceparent, payload);
+                emitAuditEvent(
+                    caseId, mandateId, actorId, "AGENT", "AMEND_MARKUP",
+                    "ALLOWED", savedCase.getShariaRuleVersion(), fapiInteractionId, validTraceparent
+                );
+                return savedCase;
+            }
+        );
+    }
+
     @Transactional
     public MurabahaFinancingCase signContract(
         String idempotencyKey,

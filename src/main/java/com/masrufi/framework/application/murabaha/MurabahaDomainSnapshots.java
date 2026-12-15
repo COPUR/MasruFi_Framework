@@ -99,6 +99,8 @@ public final class MurabahaDomainSnapshots {
         Instant signedAt,
         boolean humanSignatureRecorded,
         List<MurabahaInstallment> installments,
+        Instant markupAmendedAt,
+        int markupAmendmentCount,
         long version
     ) {
         public static CaseSnapshot from(MurabahaFinancingCase c) {
@@ -122,6 +124,8 @@ public final class MurabahaDomainSnapshots {
                 c.getSignedAt(),
                 c.isHumanSignatureRecorded(),
                 c.getInstallments(),
+                c.getMarkupAmendedAt(),
+                c.getMarkupAmendmentCount(),
                 c.getVersion()
             );
         }
@@ -147,6 +151,12 @@ public final class MurabahaDomainSnapshots {
                 signedAt,
                 humanSignatureRecorded,
                 installments,
+                null,
+                null,
+                0L,
+                false,
+                markupAmendedAt,
+                markupAmendmentCount,
                 version
             );
         }

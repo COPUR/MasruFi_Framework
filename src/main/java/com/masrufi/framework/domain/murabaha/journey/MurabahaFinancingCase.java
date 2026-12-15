@@ -18,8 +18,8 @@ public class MurabahaFinancingCase {
     private final String assetDescription;
     private final String supplierRef;
     private final long costPriceMinor;
-    private final long markupMinor;
-    private final long totalSaleMinor;
+    private long markupMinor;
+    private long totalSaleMinor;
     private final String currency;
     private final int installmentCount;
     private final String shariaRuleVersion;
@@ -36,6 +36,8 @@ public class MurabahaFinancingCase {
     private Long settlementAmountMinor;
     private long settlementPenaltyMinor;
     private boolean earlySettlement;
+    private Instant markupAmendedAt;
+    private int markupAmendmentCount;
     private long version;
 
     private MurabahaFinancingCase(
@@ -156,6 +158,43 @@ public class MurabahaFinancingCase {
         boolean earlySettlement,
         long version
     ) {
+        return rehydrate(
+            caseId, mandateId, customerId, assetCategory, assetDescription, supplierRef,
+            costPriceMinor, markupMinor, currency, installmentCount, shariaRuleVersion,
+            status, screeningNotes, assetAcquisitionRef, humanSignerId, signatureReference,
+            signedAt, humanSignatureRecorded, installments, settledAt, settlementAmountMinor,
+            settlementPenaltyMinor, earlySettlement, null, 0, version
+        );
+    }
+
+    public static MurabahaFinancingCase rehydrate(
+        String caseId,
+        String mandateId,
+        String customerId,
+        String assetCategory,
+        String assetDescription,
+        String supplierRef,
+        long costPriceMinor,
+        long markupMinor,
+        String currency,
+        int installmentCount,
+        String shariaRuleVersion,
+        MurabahaCaseStatus status,
+        List<String> screeningNotes,
+        String assetAcquisitionRef,
+        String humanSignerId,
+        String signatureReference,
+        Instant signedAt,
+        boolean humanSignatureRecorded,
+        List<MurabahaInstallment> installments,
+        Instant settledAt,
+        Long settlementAmountMinor,
+        long settlementPenaltyMinor,
+        boolean earlySettlement,
+        Instant markupAmendedAt,
+        int markupAmendmentCount,
+        long version
+    ) {
         MurabahaFinancingCase financingCase = new MurabahaFinancingCase(
             caseId,
             mandateId,
@@ -181,6 +220,8 @@ public class MurabahaFinancingCase {
         financingCase.settlementAmountMinor = settlementAmountMinor;
         financingCase.settlementPenaltyMinor = settlementPenaltyMinor;
         financingCase.earlySettlement = earlySettlement;
+        financingCase.markupAmendedAt = markupAmendedAt;
+        financingCase.markupAmendmentCount = markupAmendmentCount;
         financingCase.version = version;
         return financingCase;
     }
@@ -228,6 +269,31 @@ public class MurabahaFinancingCase {
         }
         this.assetAcquisitionRef = requireNonBlank(assetAcquisitionRef, "assetAcquisitionRef");
         this.status = MurabahaCaseStatus.PENDING_HUMAN_SIGNATURE;
+    }
+
+    /**
+     * Amends pre-signature Murabaha markup; once signed or terminal, price and markup are Sharia-locked.
+     */
+    public long amendMarkup(long newMarkupMinor, Instant amendedAt) {
+        Objects.requireNonNull(amendedAt, "amendedAt must not be null");
+        if (newMarkupMinor < 0) {
+            throw new IllegalArgumentException("newMarkupMinor must be non-negative");
+        }
+        if (status != MurabahaCaseStatus.REQUESTED
+            && status != MurabahaCaseStatus.SHARIA_APPROVED
+            && status != MurabahaCaseStatus.PENDING_HUMAN_SIGNATURE) {
+            throw new MurabahaStateConflictException(
+                "price_locked_after_signature",
+                "Murabaha sale price and markup cannot change after signature or terminal transition (status="
+                    + status + ")"
+            );
+        }
+        long previousMarkup = this.markupMinor;
+        this.markupMinor = newMarkupMinor;
+        this.totalSaleMinor = Math.addExact(this.costPriceMinor, newMarkupMinor);
+        this.markupAmendedAt = amendedAt;
+        this.markupAmendmentCount = this.markupAmendmentCount + 1;
+        return previousMarkup;
     }
 
     public void recordHumanSignature(
@@ -527,6 +593,14 @@ public class MurabahaFinancingCase {
 
     public boolean isEarlySettlement() {
         return earlySettlement;
+    }
+
+    public Instant getMarkupAmendedAt() {
+        return markupAmendedAt;
+    }
+
+    public int getMarkupAmendmentCount() {
+        return markupAmendmentCount;
     }
 
     public long getVersion() {

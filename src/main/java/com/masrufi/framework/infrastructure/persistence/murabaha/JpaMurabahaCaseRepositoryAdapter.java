@@ -55,6 +55,8 @@ public class JpaMurabahaCaseRepositoryAdapter implements MurabahaCaseRepositoryP
             c.getSettlementAmountMinor(),
             c.getSettlementPenaltyMinor(),
             c.isEarlySettlement(),
+            c.getMarkupAmendedAt(),
+            c.getMarkupAmendmentCount(),
             c.getVersion(),
             isNew
         );
@@ -103,6 +105,8 @@ public class JpaMurabahaCaseRepositoryAdapter implements MurabahaCaseRepositoryP
             e.getSettlementAmountMinor(),
             e.getSettlementPenaltyMinor(),
             e.isEarlySettlement(),
+            e.getMarkupAmendedAt(),
+            e.getMarkupAmendmentCount(),
             e.getVersion()
         );
     }

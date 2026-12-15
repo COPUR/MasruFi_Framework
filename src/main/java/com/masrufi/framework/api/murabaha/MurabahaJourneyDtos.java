@@ -98,6 +98,11 @@ public final class MurabahaJourneyDtos {
         @NotBlank @Pattern(regexp = ID_REGEX) String assetAcquisitionRef
     ) {}
 
+    public record AmendMarkupRequest(
+        @NotBlank @Pattern(regexp = ID_REGEX) String mandateId,
+        @NotNull @Min(0L) Long newMarkupMinor
+    ) {}
+
     public record HumanSignatureRequest(
         @NotBlank @Pattern(regexp = ID_REGEX) String humanSignerId,
         @NotBlank @Pattern(regexp = ID_REGEX) String signatureReference,
