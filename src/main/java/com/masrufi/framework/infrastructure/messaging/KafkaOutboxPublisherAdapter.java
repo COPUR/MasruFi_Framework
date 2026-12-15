@@ -3,6 +3,7 @@ package com.masrufi.framework.infrastructure.messaging;
 import com.masrufi.framework.application.murabaha.MurabahaOutboxEvent;
 import com.masrufi.framework.application.murabaha.MurabahaOutboxProperties;
 import com.masrufi.framework.application.murabaha.OutboxPublishPort;
+import com.masrufi.framework.application.murabaha.ProductFamilyBoundaryGuard;
 import com.masrufi.framework.infrastructure.persistence.murabaha.OutboxEventSpringDataRepository;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
@@ -35,14 +36,18 @@ public class KafkaOutboxPublisherAdapter implements OutboxPublishPort {
     public KafkaOutboxPublisherAdapter(
         KafkaTemplate<String, String> kafkaTemplate,
         OutboxEventSpringDataRepository outboxRepository,
-        ObjectProvider<MurabahaOutboxProperties> outboxPropertiesProvider
+        ObjectProvider<MurabahaOutboxProperties> outboxPropertiesProvider,
+        ObjectProvider<ProductFamilyBoundaryGuard> boundaryGuardProvider
     ) {
         this(
             kafkaTemplate,
             outboxRepository,
             outboxPropertiesProvider != null
                 ? outboxPropertiesProvider.getIfAvailable(MurabahaOutboxProperties::new)
-                : new MurabahaOutboxProperties()
+                : new MurabahaOutboxProperties(),
+            boundaryGuardProvider != null
+                ? boundaryGuardProvider.getIfAvailable(ProductFamilyBoundaryGuard::new)
+                : new ProductFamilyBoundaryGuard()
         );
     }
 
@@ -50,7 +55,7 @@ public class KafkaOutboxPublisherAdapter implements OutboxPublishPort {
         KafkaTemplate<String, String> kafkaTemplate,
         OutboxEventSpringDataRepository outboxRepository
     ) {
-        this(kafkaTemplate, outboxRepository, new MurabahaOutboxProperties());
+        this(kafkaTemplate, outboxRepository, new MurabahaOutboxProperties(), new ProductFamilyBoundaryGuard());
     }
 
     public KafkaOutboxPublisherAdapter(
@@ -58,10 +63,20 @@ public class KafkaOutboxPublisherAdapter implements OutboxPublishPort {
         OutboxEventSpringDataRepository outboxRepository,
         MurabahaOutboxProperties outboxProperties
     ) {
+        this(kafkaTemplate, outboxRepository, outboxProperties, new ProductFamilyBoundaryGuard());
+    }
+
+    public KafkaOutboxPublisherAdapter(
+        KafkaTemplate<String, String> kafkaTemplate,
+        OutboxEventSpringDataRepository outboxRepository,
+        MurabahaOutboxProperties outboxProperties,
+        ProductFamilyBoundaryGuard boundaryGuard
+    ) {
         this.kafkaTemplate = Objects.requireNonNull(kafkaTemplate, "kafkaTemplate must not be null");
         this.jpaDelegate = new JpaOutboxPublisherAdapter(
             Objects.requireNonNull(outboxRepository, "outboxRepository must not be null"),
-            Objects.requireNonNull(outboxProperties, "outboxProperties must not be null")
+            Objects.requireNonNull(outboxProperties, "outboxProperties must not be null"),
+            Objects.requireNonNull(boundaryGuard, "boundaryGuard must not be null")
         );
     }
 

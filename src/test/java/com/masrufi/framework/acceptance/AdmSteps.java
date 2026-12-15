@@ -313,7 +313,41 @@ public class AdmSteps {
 
     @Then("no call leaves the {string} product family")
     public void noCallLeavesProductFamily(String family) {
-        throw new TestAbortedException("Deferred under Wave 1 v0.1 ADM freeze");
+        assertEquals("MSF", family);
+        HttpResponse<String> lastResponse = state.getLastResponse();
+        assertTrue(lastResponse != null && lastResponse.statusCode() == 201,
+            "Expected 201 Murabaha request response before checking boundary");
+        assertEquals("MSF", lastResponse.headers().firstValue("X-Masrufi-Product-Family").orElse(null),
+            "Murabaha endpoint must enforce and declare X-Masrufi-Product-Family=MSF");
+
+        String caseId = state.getCurrentCaseId();
+        assertTrue(caseId != null && !caseId.isBlank(), "Expected currentCaseId after request");
+
+        List<MsfScenarioState.CapturedKafkaEvent> events = state.pollKafkaEventsForCase(
+            caseId,
+            list -> !list.isEmpty(),
+            Duration.ofSeconds(10)
+        );
+        assertFalse(events.isEmpty(), "Expected family-local CloudEvents for case " + caseId);
+        for (MsfScenarioState.CapturedKafkaEvent ev : events) {
+            assertEquals("amanahfi.islamic.events", ev.topic(), "Unexpected cross-family Kafka topic: " + ev.topic());
+            assertTrue(ev.ceType().startsWith("evt.msf."), "Unexpected cross-family CloudEvent type: " + ev.ceType());
+            assertEquals("urn:masrufi:msf:murabaha", ev.ceSource(), "Unexpected cross-family ce_source: " + ev.ceSource());
+        }
+
+        List<String> foreignMappings = new ArrayList<>();
+        for (Map.Entry<RequestMappingInfo, HandlerMethod> entry : handlerMapping.getHandlerMethods().entrySet()) {
+            String beanPkg = entry.getValue().getBeanType().getPackageName();
+            if (!beanPkg.contains(".murabaha")) {
+                continue;
+            }
+            for (String pattern : entry.getKey().getPatternValues()) {
+                if (!pattern.startsWith("/api/v1/msf")) {
+                    foreignMappings.add(pattern);
+                }
+            }
+        }
+        assertTrue(foreignMappings.isEmpty(), "Murabaha mappings escaped /api/v1/msf: " + foreignMappings);
     }
 
     @Given("the kill switch for agent {string} is engaged")
