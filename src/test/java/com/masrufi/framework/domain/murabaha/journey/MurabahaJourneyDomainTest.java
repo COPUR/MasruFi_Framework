@@ -277,4 +277,90 @@ class MurabahaJourneyDomainTest {
         assertEquals(0L, signedCase.getOutstandingBalanceMinor());
         assertEquals(MurabahaCaseStatus.SETTLED, signedCase.getStatus());
     }
+
+    @Test
+    void markupCanAmendPreSignatureOnlyAndLocksAfterHumanSignatureOrCancel() {
+        MurabahaFinancingCase financingCase = MurabahaFinancingCase.request(
+            "mrb-markup-1", "mnd-1", "cust-1", "VEHICLE", "Car", "sup-1",
+            10_000_000L, 800_000L, "AED", 12, "SB-MUR-2026.1"
+        );
+        assertEquals(800_000L, financingCase.amendMarkup(850_000L, FIXED_CLOCK.instant()));
+        assertEquals(850_000L, financingCase.getMarkupMinor());
+        assertEquals(10_850_000L, financingCase.getTotalSaleMinor());
+        assertEquals(1, financingCase.getMarkupAmendmentCount());
+
+        ShariaBoardRuleSet approved = new ShariaBoardRuleSet(
+            "SB-MUR-2026.1", "MURABAHA", ShariaBoardRuleSet.BoardApprovalStatus.APPROVED,
+            "MSF-Board", Instant.parse("2026-01-01T00:00:00Z"), 2500,
+            Set.of("VEHICLE"), Set.of("GAMBLING"), true, true, true
+        );
+        financingCase.screen(v -> Optional.of(approved), true, true, FIXED_CLOCK.instant());
+        financingCase.prepareContract("acq-mk-1");
+        assertEquals(850_000L, financingCase.amendMarkup(875_000L, FIXED_CLOCK.instant()));
+        assertEquals(875_000L, financingCase.getMarkupMinor());
+        assertEquals(2, financingCase.getMarkupAmendmentCount());
+
+        assertThrows(IllegalArgumentException.class, () -> financingCase.amendMarkup(-1L, FIXED_CLOCK.instant()));
+
+        financingCase.recordHumanSignature("human-signer-01", "sig-mk", true, FIXED_CLOCK.instant());
+        MurabahaStateConflictException ex = assertThrows(
+            MurabahaStateConflictException.class,
+            () -> financingCase.amendMarkup(900_000L, FIXED_CLOCK.instant())
+        );
+        assertEquals("price_locked_after_signature", ex.getCode());
+        assertEquals(875_000L, financingCase.getMarkupMinor());
+        assertEquals(10_875_000L, financingCase.getTotalSaleMinor());
+
+        MurabahaFinancingCase cancelledCase = MurabahaFinancingCase.request(
+            "mrb-markup-2", "mnd-1", "cust-1", "VEHICLE", "Car", "sup-1",
+            10_000_000L, 800_000L, "AED", 12, "SB-MUR-2026.1"
+        );
+        assertTrue(cancelledCase.cancelOnMandateRevoked());
+        assertThrows(MurabahaStateConflictException.class, () -> cancelledCase.amendMarkup(810_000L, FIXED_CLOCK.instant()));
+
+        // AgentMandate authorizeAndRecordIncrease checks newTotalSaleMinor vs per-tx cap and only delta vs daily cap
+        AgentMandate tightMandate = AgentMandate.rehydrate(
+            "mnd-delta-1",
+            "agent-1",
+            "cust-1",
+            Set.of("msf:murabaha:request", "msf:murabaha:contract"),
+            11_000_000L,
+            12_000_000L,
+            11_800_000L,
+            LocalDate.now(FIXED_CLOCK),
+            "AED",
+            Set.of("VEHICLE"),
+            FIXED_CLOCK.instant().plusSeconds(3600),
+            false,
+            0L
+        );
+        tightMandate.authorizeAndRecordIncrease(
+            "msf:murabaha:contract",
+            "cust-1",
+            "VEHICLE",
+            10_850_000L,
+            50_000L,
+            "AED",
+            FIXED_CLOCK.instant()
+        );
+        assertEquals(11_850_000L, tightMandate.getConsumedDailyMinor());
+        assertThrows(MandateViolationException.class, () -> tightMandate.authorizeAndRecordIncrease(
+            "msf:murabaha:contract",
+            "cust-1",
+            "VEHICLE",
+            11_000_000L,
+            200_000L,
+            "AED",
+            FIXED_CLOCK.instant()
+        ));
+        assertThrows(MandateCapExceededException.class, () -> tightMandate.authorizeAndRecordIncrease(
+            "msf:murabaha:contract",
+            "cust-1",
+            "VEHICLE",
+            11_050_000L,
+            50_000L,
+            "AED",
+            FIXED_CLOCK.instant()
+        ));
+    }
 }

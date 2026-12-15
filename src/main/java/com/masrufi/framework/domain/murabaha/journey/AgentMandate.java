@@ -117,11 +117,58 @@ public class AgentMandate {
         recordUsageInternal(amountMinor, now);
     }
 
+    /**
+     * Authorizes an incremental financing increase: checks full {@code newTotalSaleMinor} against per-transaction cap
+     * while charging only {@code deltaMinor} against the remaining daily aggregate cap.
+     */
+    public synchronized void authorizeAndRecordIncrease(
+        String requiredScope,
+        String requestCustomerId,
+        String assetCategory,
+        long newTotalSaleMinor,
+        long deltaMinor,
+        String requestCurrency,
+        Instant now
+    ) {
+        validateMandateInvariants(requiredScope, requestCustomerId, assetCategory, requestCurrency, now);
+        if (newTotalSaleMinor < 0 || deltaMinor < 0) {
+            throw new IllegalArgumentException("Increase amounts must be non-negative");
+        }
+        if (newTotalSaleMinor > maxFinancingMinor) {
+            throw new MandateCapExceededException("Requested amount exceeds mandate per-transaction cap");
+        }
+        long effectiveConsumed = effectiveConsumedForDate(now.atZone(ZoneOffset.UTC).toLocalDate());
+        if (deltaMinor > dailyAggregateCapMinor - effectiveConsumed) {
+            throw new MandateViolationException("Requested amount exceeds mandate daily aggregate cap");
+        }
+        recordUsageInternal(deltaMinor, now);
+    }
+
     private void validateAuthorization(
         String requiredScope,
         String requestCustomerId,
         String assetCategory,
         long amountMinor,
+        String requestCurrency,
+        Instant now
+    ) {
+        validateMandateInvariants(requiredScope, requestCustomerId, assetCategory, requestCurrency, now);
+        if (amountMinor < 0) {
+            throw new IllegalArgumentException("amountMinor must be non-negative");
+        }
+        if (amountMinor > maxFinancingMinor) {
+            throw new MandateCapExceededException("Requested amount exceeds mandate per-transaction cap");
+        }
+        long effectiveConsumed = effectiveConsumedForDate(now.atZone(ZoneOffset.UTC).toLocalDate());
+        if (amountMinor > dailyAggregateCapMinor - effectiveConsumed) {
+            throw new MandateViolationException("Requested amount exceeds mandate daily aggregate cap");
+        }
+    }
+
+    private void validateMandateInvariants(
+        String requiredScope,
+        String requestCustomerId,
+        String assetCategory,
         String requestCurrency,
         Instant now
     ) {
@@ -143,16 +190,6 @@ public class AgentMandate {
         }
         if (requestCurrency != null && !currency.equals(requestCurrency)) {
             throw new MandateViolationException("Mandate currency mismatch: expected " + currency);
-        }
-        if (amountMinor < 0) {
-            throw new IllegalArgumentException("amountMinor must be non-negative");
-        }
-        if (amountMinor > maxFinancingMinor) {
-            throw new MandateCapExceededException("Requested amount exceeds mandate per-transaction cap");
-        }
-        long effectiveConsumed = effectiveConsumedForDate(now.atZone(ZoneOffset.UTC).toLocalDate());
-        if (amountMinor > dailyAggregateCapMinor - effectiveConsumed) {
-            throw new MandateViolationException("Requested amount exceeds mandate daily aggregate cap");
         }
     }
 

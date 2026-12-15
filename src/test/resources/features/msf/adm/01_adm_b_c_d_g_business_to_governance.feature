@@ -12,7 +12,7 @@ Feature: MSF ADM rules, data, technology and contract compliance for murabaha
     And Sharia rule catalogue "2026.1" is in state "APPROVED"
     And mandate "M-1" lets agent "agent-1" spend up to 200000.00 AED per transaction and 200000.00 AED per day
 
-  @adm-b @p0 @regression @mvp-v0.2 @UC-LN-19
+  @adm-b @price-lock @p0 @regression @mvp-v0.2 @UC-LN-19
   Scenario: The murabaha price cannot change after signature
     # Sharia rule: the sale price (cost plus markup) is fixed once agreed
     Given a murabaha contract has been prepared for case "CASE-5"

@@ -19,6 +19,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -224,6 +225,35 @@ public class MurabahaJourneyController {
         return ResponseEntity.ok()
             .headers(headers)
             .body(MurabahaJourneyDtos.MurabahaCaseResponse.from(prepared));
+    }
+
+    @PatchMapping(
+        path = "/murabaha/requests/{caseId}/markup",
+        consumes = MediaType.APPLICATION_JSON_VALUE,
+        produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    @PreAuthorize("hasRole('MSF_AGENT')")
+    public ResponseEntity<MurabahaJourneyDtos.MurabahaCaseResponse> amendMarkup(
+        Authentication authentication,
+        @PathVariable("caseId") String caseId,
+        @RequestHeader("X-FAPI-Interaction-ID") String fapiInteractionId,
+        @RequestHeader("Idempotency-Key") String idempotencyKey,
+        @RequestHeader(value = "traceparent", required = false) String traceparent,
+        @Valid @RequestBody MurabahaJourneyDtos.AmendMarkupRequest request
+    ) {
+        HttpHeaders headers = correlationHeaders(fapiInteractionId, traceparent);
+        MurabahaFinancingCase updated = journeyService.amendMarkup(
+            idempotencyKey,
+            fapiInteractionId,
+            headers.getFirst("traceparent"),
+            authentication.getName(),
+            caseId,
+            request.mandateId(),
+            request.newMarkupMinor()
+        );
+        return ResponseEntity.ok()
+            .headers(headers)
+            .body(MurabahaJourneyDtos.MurabahaCaseResponse.from(updated));
     }
 
     @PostMapping(

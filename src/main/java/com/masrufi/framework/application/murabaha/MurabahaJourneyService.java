@@ -11,6 +11,7 @@ import com.masrufi.framework.domain.murabaha.journey.MurabahaFinancingCase;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaInstallment;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaStateConflictException;
 import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleCatalog;
+import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleSet;
 import com.masrufi.framework.domain.murabaha.journey.ShariaComplianceException;
 import com.masrufi.framework.domain.murabaha.journey.ShariaScreeningResult;
 import java.security.SecureRandom;
@@ -538,6 +539,118 @@ public class MurabahaJourneyService {
                 emitConfirmedEvent("evt.msf.murabaha.contract-prepared.v1", caseId, mandateId, validTraceparent, payload);
                 emitAuditEvent(
                     caseId, mandateId, actorId, "AGENT", "PREPARE_CONTRACT",
+                    "ALLOWED", savedCase.getShariaRuleVersion(), fapiInteractionId, validTraceparent
+                );
+                return savedCase;
+            }
+        );
+    }
+
+    @Transactional(noRollbackFor = {MurabahaStateConflictException.class, ShariaComplianceException.class})
+    public MurabahaFinancingCase amendMarkup(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String actorId,
+        String caseId,
+        String mandateId,
+        long newMarkupMinor
+    ) {
+        String validTraceparent = resolveTraceparent(traceparent);
+        if (killSwitchService != null) {
+            killSwitchService.assertAgentAllowed(actorId);
+        }
+        String fp = IdempotencyStore.fingerprint(
+            "markup:" + actorId + "|" + caseId + "|" + mandateId + "|" + newMarkupMinor
+        );
+        return idempotencyStore.executeScoped(
+            "murabaha:markup:" + actorId,
+            idempotencyKey,
+            fp,
+            MurabahaFinancingCase.class,
+            () -> {
+                MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
+                AgentMandate mandate = requireCaseMandateForUpdate(financingCase, mandateId, actorId);
+                Instant now = clock.instant();
+                mandate.authorize(
+                    "msf:murabaha:contract",
+                    financingCase.getCustomerId(),
+                    financingCase.getAssetCategory(),
+                    0L,
+                    financingCase.getCurrency(),
+                    now
+                );
+
+                MurabahaCaseStatus preAmendStatus = financingCase.getStatus();
+                try {
+                    financingCase.assertPreSignatureMarkupAmendable();
+                } catch (MurabahaStateConflictException ex) {
+                    emitAuditEvent(
+                        caseId, mandateId, actorId, "AGENT", "AMEND_MARKUP",
+                        "DENIED", financingCase.getShariaRuleVersion(), fapiInteractionId, validTraceparent
+                    );
+                    throw ex;
+                }
+
+                if (newMarkupMinor < 0) {
+                    throw new IllegalArgumentException("newMarkupMinor must be non-negative");
+                }
+
+                if (preAmendStatus == MurabahaCaseStatus.SHARIA_APPROVED
+                    || preAmendStatus == MurabahaCaseStatus.PENDING_HUMAN_SIGNATURE) {
+                    ShariaBoardRuleSet ruleSet = ruleCatalog.findByVersion(financingCase.getShariaRuleVersion())
+                        .orElseThrow(() -> new ShariaComplianceException(
+                            "Unknown Sharia board rule version: " + financingCase.getShariaRuleVersion()
+                        ));
+                    ShariaScreeningResult screening = ruleSet.evaluate(
+                        financingCase.getAssetCategory(),
+                        financingCase.getAssetDescription(),
+                        financingCase.getCostPriceMinor(),
+                        newMarkupMinor,
+                        true,
+                        true,
+                        now
+                    );
+                    if (!screening.approved()) {
+                        emitAuditEvent(
+                            caseId, mandateId, actorId, "AGENT", "AMEND_MARKUP",
+                            "DENIED", financingCase.getShariaRuleVersion(), fapiInteractionId, validTraceparent
+                        );
+                        throw new ShariaComplianceException(String.join("; ", screening.reasons()));
+                    }
+                }
+
+                long existingMarkupMinor = financingCase.getMarkupMinor();
+                if (newMarkupMinor > existingMarkupMinor) {
+                    long deltaMinor = Math.subtractExact(newMarkupMinor, existingMarkupMinor);
+                    long candidateTotalSaleMinor = Math.addExact(financingCase.getCostPriceMinor(), newMarkupMinor);
+                    mandate.authorizeAndRecordIncrease(
+                        "msf:murabaha:contract",
+                        financingCase.getCustomerId(),
+                        financingCase.getAssetCategory(),
+                        candidateTotalSaleMinor,
+                        deltaMinor,
+                        financingCase.getCurrency(),
+                        now
+                    );
+                    mandateRepository.save(mandate);
+                }
+
+                long previousMarkupMinor = financingCase.amendMarkup(newMarkupMinor, now);
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("caseId", caseId);
+                payload.put("mandateId", mandateId);
+                payload.put("previousMarkupMinor", previousMarkupMinor);
+                payload.put("newMarkupMinor", savedCase.getMarkupMinor());
+                payload.put("totalSaleMinor", savedCase.getTotalSaleMinor());
+                payload.put("currency", savedCase.getCurrency());
+                payload.put("amendmentCount", savedCase.getMarkupAmendmentCount());
+                payload.put("amendedAt", now.toString());
+
+                emitConfirmedEvent("evt.msf.murabaha.markup-amended.v1", caseId, mandateId, validTraceparent, payload);
+                emitAuditEvent(
+                    caseId, mandateId, actorId, "AGENT", "AMEND_MARKUP",
                     "ALLOWED", savedCase.getShariaRuleVersion(), fapiInteractionId, validTraceparent
                 );
                 return savedCase;

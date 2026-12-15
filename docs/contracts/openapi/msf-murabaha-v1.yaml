@@ -236,6 +236,42 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/msf/murabaha/requests/{caseId}/markup:
+    patch:
+      operationId: amendMurabahaMarkup
+      tags:
+        - MurabahaJourney
+      summary: Amend pre-signature Murabaha markup (rejected with 409 once signed)
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AmendMarkupRequest"
+      responses:
+        "200":
+          description: Pre-signature markup updated and totalSaleMinor recalculated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MurabahaCaseResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
   /api/v1/msf/murabaha/requests/{caseId}/sign:
     post:
       operationId: signMurabahaContract
@@ -880,6 +916,19 @@ components:
           $ref: "#/components/schemas/Identifier"
         assetAcquisitionRef:
           $ref: "#/components/schemas/Identifier"
+    AmendMarkupRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - mandateId
+        - newMarkupMinor
+      properties:
+        mandateId:
+          $ref: "#/components/schemas/Identifier"
+        newMarkupMinor:
+          type: integer
+          format: int64
+          minimum: 0
     HumanSignatureRequest:
       type: object
       additionalProperties: false

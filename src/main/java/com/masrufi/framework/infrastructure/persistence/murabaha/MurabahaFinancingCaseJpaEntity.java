@@ -92,6 +92,12 @@ public class MurabahaFinancingCaseJpaEntity implements Persistable<String> {
     @Column(name = "early_settlement", nullable = false)
     private boolean earlySettlement;
 
+    @Column(name = "markup_amended_at")
+    private Instant markupAmendedAt;
+
+    @Column(name = "markup_amendment_count", nullable = false)
+    private int markupAmendmentCount;
+
     @Version
     @Column(name = "version", nullable = false)
     private long version;
@@ -129,6 +135,46 @@ public class MurabahaFinancingCaseJpaEntity implements Persistable<String> {
         long version,
         boolean isNew
     ) {
+        this(
+            caseId, mandateId, customerId, assetCategory, assetDescription, supplierRef,
+            costPriceMinor, markupMinor, totalSaleMinor, currency, installmentCount,
+            shariaRuleVersion, status, screeningNotesJson, assetAcquisitionRef, humanSignerId,
+            signatureReference, signedAt, humanSignatureRecorded, installmentsJson,
+            settledAt, settlementAmountMinor, settlementPenaltyMinor, earlySettlement,
+            null, 0, version, isNew
+        );
+    }
+
+    public MurabahaFinancingCaseJpaEntity(
+        String caseId,
+        String mandateId,
+        String customerId,
+        String assetCategory,
+        String assetDescription,
+        String supplierRef,
+        long costPriceMinor,
+        long markupMinor,
+        long totalSaleMinor,
+        String currency,
+        int installmentCount,
+        String shariaRuleVersion,
+        MurabahaCaseStatus status,
+        String screeningNotesJson,
+        String assetAcquisitionRef,
+        String humanSignerId,
+        String signatureReference,
+        Instant signedAt,
+        boolean humanSignatureRecorded,
+        String installmentsJson,
+        Instant settledAt,
+        Long settlementAmountMinor,
+        long settlementPenaltyMinor,
+        boolean earlySettlement,
+        Instant markupAmendedAt,
+        int markupAmendmentCount,
+        long version,
+        boolean isNew
+    ) {
         this.caseId = caseId;
         this.mandateId = mandateId;
         this.customerId = customerId;
@@ -153,6 +199,8 @@ public class MurabahaFinancingCaseJpaEntity implements Persistable<String> {
         this.settlementAmountMinor = settlementAmountMinor;
         this.settlementPenaltyMinor = settlementPenaltyMinor;
         this.earlySettlement = earlySettlement;
+        this.markupAmendedAt = markupAmendedAt;
+        this.markupAmendmentCount = markupAmendmentCount;
         this.version = version;
         this.isNew = isNew;
     }
@@ -267,6 +315,14 @@ public class MurabahaFinancingCaseJpaEntity implements Persistable<String> {
 
     public boolean isEarlySettlement() {
         return earlySettlement;
+    }
+
+    public Instant getMarkupAmendedAt() {
+        return markupAmendedAt;
+    }
+
+    public int getMarkupAmendmentCount() {
+        return markupAmendmentCount;
     }
 
     public long getVersion() {
