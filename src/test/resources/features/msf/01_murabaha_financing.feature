@@ -68,7 +68,7 @@ Feature: Murabaha financing journey
     When the same request is retried
     Then the retry returns the original outcome without a second side effect
 
-  @p1 @e2e @mvp-v0.3 @gap
+  @p1 @e2e @mvp-v0.3
   Scenario: Mandate revoked mid-journey cancels the case (compensation)
     # GAP: mandate revoke already exists (POST /api/v1/msf/mandates/{mandateId}/revoke); case cancellation / CANCELLED transition is added by 05_msf_j2_cancel.feature (MSF-23 / MSF-19)
     Given a murabaha contract has been prepared for case "CASE-4"
