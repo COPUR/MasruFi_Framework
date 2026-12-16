@@ -74,6 +74,22 @@ jacocoTestReport {
     classDirectories.setFrom(files(classDirectories.files.collect {
         fileTree(dir: it, exclude: ['**/MasrufiFrameworkApplication.class'])
     }))
+    doLast {
+        def xmlFile = reports.xml.outputLocation.get().asFile
+        if (xmlFile.exists()) {
+            def matches = (xmlFile.text =~ /<counter type="LINE" missed="(\d+)" covered="(\d+)"\/>/)
+            def last = null
+            while (matches.find()) {
+                last = [matches.group(1) as int, matches.group(2) as int]
+            }
+            if (last != null) {
+                int total = last[0] + last[1]
+                if (total > 0) {
+                    println String.format("JaCoCo LINE: %d/%d = %.2f%%", last[1], total, last[1] * 100.0d / total)
+                }
+            }
+        }
+    }
 }
 
 jacocoTestCoverageVerification {

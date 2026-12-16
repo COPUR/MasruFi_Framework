@@ -2,6 +2,7 @@ package com.masrufi.framework.infrastructure.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masrufi.framework.api.murabaha.MurabahaProblemDetails;
+import com.masrufi.framework.application.audit.SecretRedactor;
 import com.masrufi.framework.infrastructure.security.Fapi2JwsVerifier.VerifiedAccessToken;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -181,7 +182,7 @@ public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
             title,
             status.value(),
             code,
-            detail,
+            SecretRedactor.redact(detail),
             instance,
             (fapiId == null || fapiId.isBlank()) ? null : fapiId
         );

@@ -29,7 +29,7 @@ public class JpaMurabahaCaseRepositoryAdapter implements MurabahaCaseRepositoryP
 
     @Override
     public MurabahaFinancingCase save(MurabahaFinancingCase c) {
-        boolean isNew = !repository.existsById(c.getCaseId());
+        boolean isNew = c.isNewEntity();
         MurabahaFinancingCaseJpaEntity entity = new MurabahaFinancingCaseJpaEntity(
             c.getCaseId(),
             c.getMandateId(),
@@ -63,7 +63,9 @@ public class JpaMurabahaCaseRepositoryAdapter implements MurabahaCaseRepositoryP
             c.getVersion(),
             isNew
         );
-        return toDomain(repository.saveAndFlush(entity));
+        MurabahaFinancingCase saved = toDomain(repository.saveAndFlush(entity));
+        c.markPersisted();
+        return saved;
     }
 
     @Override

@@ -28,7 +28,7 @@ public class JpaAgentMandateRepositoryAdapter implements AgentMandateRepositoryP
 
     @Override
     public AgentMandate save(AgentMandate mandate) {
-        boolean isNew = !repository.existsById(mandate.getMandateId());
+        boolean isNew = mandate.isNewEntity();
         AgentMandateJpaEntity entity = new AgentMandateJpaEntity(
             mandate.getMandateId(),
             mandate.getAgentId(),
@@ -45,7 +45,9 @@ public class JpaAgentMandateRepositoryAdapter implements AgentMandateRepositoryP
             mandate.getVersion(),
             isNew
         );
-        return toDomain(repository.saveAndFlush(entity));
+        AgentMandate saved = toDomain(repository.saveAndFlush(entity));
+        mandate.markPersisted();
+        return saved;
     }
 
     @Override

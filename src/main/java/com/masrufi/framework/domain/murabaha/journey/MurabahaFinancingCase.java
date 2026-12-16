@@ -42,6 +42,7 @@ public class MurabahaFinancingCase {
     private Instant assetOwnershipRecordedAt;
     private String assetOwnershipEvidenceRef;
     private long version;
+    private boolean newEntity = true;
 
     private MurabahaFinancingCase(
         String caseId,
@@ -270,6 +271,7 @@ public class MurabahaFinancingCase {
         financingCase.assetOwnershipRecordedAt = assetOwnershipRecordedAt;
         financingCase.assetOwnershipEvidenceRef = assetOwnershipEvidenceRef;
         financingCase.version = version;
+        financingCase.newEntity = false;
         return financingCase;
     }
 
@@ -740,6 +742,14 @@ public class MurabahaFinancingCase {
 
     public long getVersion() {
         return version;
+    }
+
+    public boolean isNewEntity() {
+        return newEntity;
+    }
+
+    public void markPersisted() {
+        this.newEntity = false;
     }
 
     private static String requireNonBlank(String value, String field) {

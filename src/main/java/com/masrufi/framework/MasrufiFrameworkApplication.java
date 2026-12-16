@@ -4,6 +4,7 @@ import com.masrufi.framework.application.idempotency.IdempotencyProperties;
 import com.masrufi.framework.application.murabaha.AgentKillSwitchProperties;
 import com.masrufi.framework.application.murabaha.ContractCompatibilityProperties;
 import com.masrufi.framework.application.murabaha.MurabahaAssetOwnershipProperties;
+import com.masrufi.framework.application.murabaha.MurabahaObservabilityProperties;
 import com.masrufi.framework.application.murabaha.MurabahaOutboxProperties;
 import com.masrufi.framework.application.murabaha.ProductFamilyBoundaryProperties;
 import com.masrufi.framework.application.waterfall.PaymentWaterfallProperties;
@@ -20,7 +21,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
     MurabahaOutboxProperties.class,
     ProductFamilyBoundaryProperties.class,
     MurabahaAssetOwnershipProperties.class,
-    ContractCompatibilityProperties.class
+    ContractCompatibilityProperties.class,
+    MurabahaObservabilityProperties.class
 })
 public class MasrufiFrameworkApplication {
 

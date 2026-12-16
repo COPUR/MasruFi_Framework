@@ -14,6 +14,9 @@ import io.cucumber.java.After;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,9 +31,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import org.opentest4j.TestAbortedException;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
@@ -46,10 +51,15 @@ public class AdmSteps {
     private static final Pattern NON_ZERO_TRACEPARENT = Pattern.compile(
         "^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$"
     );
+    private static final Pattern RAW_SECRET_LEAK_PATTERN = Pattern.compile(
+        "(eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{4,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|Bearer\\s+[A-Za-z0-9._-]{12,})"
+    );
 
     private final RequestMappingHandlerMapping handlerMapping;
     private final MsfScenarioState state;
     private final ContractCompatibilityProperties contractCompatibilityProperties;
+    private final JdbcTemplate jdbcTemplate;
+    private final ObjectMapper jsonMapper = new ObjectMapper();
     private final ObjectMapper yamlMapper = new ObjectMapper(new YAMLFactory());
 
     private Set<String> documentedOperations = Set.of();
@@ -65,7 +75,8 @@ public class AdmSteps {
     public AdmSteps(
         @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping handlerMapping,
         MsfScenarioState state,
-        ContractCompatibilityProperties contractCompatibilityProperties
+        ContractCompatibilityProperties contractCompatibilityProperties,
+        JdbcTemplate jdbcTemplate
     ) {
         this.handlerMapping = Objects.requireNonNull(handlerMapping, "handlerMapping must not be null");
         this.state = Objects.requireNonNull(state, "state must not be null");
@@ -73,6 +84,7 @@ public class AdmSteps {
             contractCompatibilityProperties,
             "contractCompatibilityProperties must not be null"
         );
+        this.jdbcTemplate = Objects.requireNonNull(jdbcTemplate, "jdbcTemplate must not be null");
     }
 
     @After
@@ -223,8 +235,80 @@ public class AdmSteps {
     }
 
     @Then("the screening decision records rule catalogue version {string}")
-    public void screeningDecisionRecordsCatalogueVersion(String version) {
-        throw new TestAbortedException("Deferred under Wave 1 v0.1 ADM freeze");
+    public void screeningDecisionRecordsCatalogueVersion(String version) throws Exception {
+        String expectedRuleVersion = version.startsWith("SB-MUR-") ? version : "SB-MUR-" + version;
+        String caseId = state.getCurrentCaseId();
+        assertFalse(caseId == null || caseId.isBlank(), "Expected active caseId for @adm-a screening verification");
+        String mandateId = state.resolveMandateId(state.getCurrentMandateAlias());
+        String agentId = state.getLastAgentId();
+
+        String screenBody = MurabahaCaseBuilder.aMurabahaCase().mandateId(mandateId).buildScreenRequestJson();
+        HttpResponse<String> screenResp = state.post(
+            "/api/v1/msf/murabaha/requests/" + caseId + "/screen",
+            agentId,
+            "MSF_AGENT",
+            state.scopedKey("adm-a-scr-" + caseId),
+            screenBody
+        );
+        assertEquals(200, screenResp.statusCode(), screenResp.body());
+        assertEquals("SHARIA_APPROVED", state.getLastResponseJson().path("status").asText());
+        assertEquals(expectedRuleVersion, state.getLastResponseJson().path("shariaRuleVersion").asText());
+
+        String persistedRuleVersion = jdbcTemplate.queryForObject(
+            "SELECT sharia_rule_version FROM msf_murabaha_cases WHERE case_id = ?",
+            String.class,
+            caseId
+        );
+        assertEquals(expectedRuleVersion, persistedRuleVersion, "Persisted case must retain evaluated Sharia rule version");
+
+        List<String> auditMetadatas = jdbcTemplate.queryForList(
+            "SELECT metadata_json FROM msf_security_audit_logs WHERE entity_id = ? AND event_type = ?",
+            String.class,
+            caseId,
+            "SHARIA_SCREENING"
+        );
+        assertFalse(
+            auditMetadatas.isEmpty(),
+            "Expected persisted SHARIA_SCREENING audit row in msf_security_audit_logs for case " + caseId
+        );
+        boolean auditHasRuleVersion = false;
+        for (String meta : auditMetadatas) {
+            JsonNode metaNode = jsonMapper.readTree(meta);
+            String recorded = metaNode.path("metadata").path("shariaRuleVersion").asText("");
+            if (recorded.isBlank()) {
+                recorded = metaNode.path("shariaRuleVersion").asText("");
+            }
+            if (expectedRuleVersion.equals(recorded)) {
+                auditHasRuleVersion = true;
+                break;
+            }
+        }
+        assertTrue(auditHasRuleVersion, "Expected shariaRuleVersion=" + expectedRuleVersion + " in audit log metadata");
+
+        List<MsfScenarioState.CapturedKafkaEvent> events = state.pollKafkaEventsForCase(
+            caseId,
+            matched -> matched.stream().anyMatch(e -> "evt.msf.murabaha.sharia-screened.v1".equals(e.ceType()))
+                && matched.stream().anyMatch(e -> "evt.msf.murabaha.audit.v1".equals(e.ceType())),
+            Duration.ofSeconds(10)
+        );
+        boolean kafkaScreenedHasVersion = events.stream()
+            .filter(e -> "evt.msf.murabaha.sharia-screened.v1".equals(e.ceType()))
+            .anyMatch(e -> expectedRuleVersion.equals(jsonReadText(e.payloadJson(), "shariaRuleVersion")));
+        assertTrue(kafkaScreenedHasVersion, "Expected evt.msf.murabaha.sharia-screened.v1 with " + expectedRuleVersion);
+
+        boolean kafkaAuditHasVersion = events.stream()
+            .filter(e -> "evt.msf.murabaha.audit.v1".equals(e.ceType()))
+            .anyMatch(e -> "SHARIA_SCREENING".equals(jsonReadText(e.payloadJson(), "decisionStage"))
+                && expectedRuleVersion.equals(jsonReadText(e.payloadJson(), "shariaRuleVersion")));
+        assertTrue(kafkaAuditHasVersion, "Expected evt.msf.murabaha.audit.v1 SHARIA_SCREENING with " + expectedRuleVersion);
+    }
+
+    private String jsonReadText(String json, String field) {
+        try {
+            return jsonMapper.readTree(json).path(field).asText();
+        } catch (Exception ex) {
+            return "";
+        }
     }
 
     @Then("every emitted event carries the CloudEvents attributes {string}")
@@ -345,13 +429,123 @@ public class AdmSteps {
     }
 
     @Then("the trace of the journey carries the attributes {string}")
-    public void traceCarriesAttributes(String attributes) {
-        throw new TestAbortedException("Deferred under Wave 1 v0.1 ADM freeze");
+    public void traceCarriesAttributes(String attributes) throws Exception {
+        List<String> expectedAttributes = Arrays.stream(attributes.split(","))
+            .map(String::trim)
+            .filter(s -> !s.isEmpty())
+            .toList();
+        assertFalse(expectedAttributes.isEmpty(), "Expected trace attributes to verify");
+
+        String caseId = state.getCurrentCaseId();
+        assertFalse(caseId == null || caseId.isBlank(), "Expected active caseId for @adm-d trace check");
+        String expectedMandateId = state.resolveMandateId(state.getCurrentMandateAlias());
+        String expectedAgentId = state.getLastAgentId();
+
+        List<MsfScenarioState.CapturedKafkaEvent> events = state.pollKafkaEventsForCase(
+            caseId,
+            matched -> matched.stream().anyMatch(e -> "evt.msf.murabaha.requested.v1".equals(e.ceType())),
+            Duration.ofSeconds(10)
+        );
+        assertFalse(events.isEmpty(), "Expected Kafka events for case " + caseId);
+        String expectedTraceparent = events.get(0).traceparent();
+        assertTrue(
+            NON_ZERO_TRACEPARENT.matcher(expectedTraceparent).matches(),
+            "Expected non-zero W3C traceparent on journey event, got: " + expectedTraceparent
+        );
+
+        List<Map<String, Object>> auditRows = jdbcTemplate.queryForList(
+            "SELECT traceparent, actor_id, metadata_json FROM msf_security_audit_logs WHERE entity_id = ?",
+            caseId
+        );
+        assertFalse(
+            auditRows.isEmpty(),
+            "Expected trace audit row in msf_security_audit_logs for case " + caseId
+        );
+
+        boolean matchedTraceAttributes = false;
+        for (Map<String, Object> row : auditRows) {
+            String traceparent = String.valueOf(row.get("traceparent"));
+            if (!expectedTraceparent.equals(traceparent)) {
+                continue;
+            }
+            JsonNode meta = jsonMapper.readTree(String.valueOf(row.get("metadata_json")));
+            JsonNode traceAttrs = meta.path("metadata").path("traceAttributes");
+            if (traceAttrs.isMissingNode() || traceAttrs.isNull()) {
+                traceAttrs = meta.path("traceAttributes");
+            }
+            boolean allPresent = true;
+            for (String attr : expectedAttributes) {
+                String actual = traceAttrs.path(attr).asText("");
+                if ("agent.id".equals(attr) && !expectedAgentId.equals(actual)) {
+                    allPresent = false;
+                } else if ("mandate.id".equals(attr) && !expectedMandateId.equals(actual)) {
+                    allPresent = false;
+                } else if (actual.isBlank()) {
+                    allPresent = false;
+                }
+            }
+            if (allPresent) {
+                matchedTraceAttributes = true;
+                break;
+            }
+        }
+        assertTrue(
+            matchedTraceAttributes,
+            "Expected journey trace record linked to traceparent=" + expectedTraceparent
+                + " with attributes " + expectedAttributes
+        );
     }
 
     @Then("no secret value appears in logs, events or responses")
-    public void noSecretValueAppearsInLogsEventsOrResponses() {
-        throw new TestAbortedException("Deferred under Wave 1 v0.1 ADM freeze");
+    public void noSecretValueAppearsInLogsEventsOrResponses() throws Exception {
+        String caseId = state.getCurrentCaseId();
+        assertFalse(caseId == null || caseId.isBlank(), "Expected active caseId for secret-leak verification");
+
+        HttpResponse<String> caseResp = state.get(
+            "/api/v1/msf/murabaha/requests/" + caseId,
+            state.getLastAgentId(),
+            "MSF_AGENT"
+        );
+        assertEquals(200, caseResp.statusCode(), caseResp.body());
+        assertNoSecretLeak("case-response", caseResp.body());
+
+        String dummyJwt = "eyJhbGciOiJFUzI1NiJ9.c2VjcmV0LXBheWxvYWQ.dummySignatureValue";
+        HttpRequest probeRequest = HttpRequest.newBuilder(
+            URI.create(state.baseUrl() + "/api/v1/msf/murabaha/requests/" + caseId)
+        )
+            .header("Authorization", "Bearer " + dummyJwt)
+            .header("DPoP", dummyJwt)
+            .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+            .GET()
+            .build();
+        HttpResponse<String> probeResp = HttpClient.newHttpClient().send(probeRequest, HttpResponse.BodyHandlers.ofString());
+        assertEquals(401, probeResp.statusCode(), probeResp.body());
+        assertFalse(
+            probeResp.body().contains(dummyJwt),
+            "Unauthorized response must never echo Bearer/DPoP JWT secret"
+        );
+        assertNoSecretLeak("unauth-response", probeResp.body());
+
+        for (MsfScenarioState.CapturedKafkaEvent ev : state.eventsForCase(caseId)) {
+            assertNoSecretLeak("kafka-" + ev.ceType(), ev.payloadJson());
+        }
+
+        List<Map<String, Object>> auditRows = jdbcTemplate.queryForList(
+            "SELECT detail_summary, metadata_json FROM msf_security_audit_logs WHERE entity_id = ?",
+            caseId
+        );
+        assertFalse(auditRows.isEmpty(), "Expected security audit rows to inspect for redacted secrets");
+        for (Map<String, Object> row : auditRows) {
+            assertNoSecretLeak("audit-detail", String.valueOf(row.get("detail_summary")));
+            assertNoSecretLeak("audit-metadata", String.valueOf(row.get("metadata_json")));
+        }
+    }
+
+    private static void assertNoSecretLeak(String location, String payload) {
+        assertFalse(
+            payload != null && RAW_SECRET_LEAK_PATTERN.matcher(payload).find(),
+            "Secret token/key pattern leaked in " + location
+        );
     }
 
     @When("the events emitted in the journey are validated against event contract {string} of repository {string}")

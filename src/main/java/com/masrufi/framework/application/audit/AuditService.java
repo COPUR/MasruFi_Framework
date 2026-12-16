@@ -281,10 +281,76 @@ public class AuditService {
     }
 
     @Transactional
+    public SecurityAuditLogRecord recordJourneyAuditTrace(
+        String eventType,
+        String entityId,
+        String actorId,
+        String fapiInteractionId,
+        String traceparent,
+        String outcome,
+        String detailSummary,
+        Map<String, Object> extraFields
+    ) {
+        return persistAuditRecord(
+            eventType,
+            entityId,
+            actorId,
+            null,
+            fapiInteractionId,
+            null,
+            traceparent,
+            outcome,
+            detailSummary,
+            extraFields
+        );
+    }
+
+    @Transactional
     public SecurityAuditLogRecord recordUnifiedAudit(
         String ceType,
         String ceSource,
         String mandateId,
+        String eventType,
+        String entityId,
+        String actorId,
+        String ipAddress,
+        String fapiInteractionId,
+        String userAgent,
+        String traceparent,
+        String outcome,
+        String detailSummary,
+        Map<String, Object> extraFields
+    ) {
+        SecurityAuditLogRecord persisted = persistAuditRecord(
+            eventType,
+            entityId,
+            actorId,
+            ipAddress,
+            fapiInteractionId,
+            userAgent,
+            traceparent,
+            outcome,
+            detailSummary,
+            extraFields
+        );
+
+        outboxPublisher.publish(new MurabahaOutboxEvent(
+            "ce-" + UUID.randomUUID(),
+            sanitizeNonBlank(ceType, EVENT_SECURITY_AUDIT, 128),
+            MurabahaJourneyService.CLOUD_EVENTS_SPEC,
+            sanitizeNonBlank(ceSource, DEFAULT_SOURCE, 255),
+            persisted.occurredAt(),
+            persisted.traceparent(),
+            sanitizeNonBlank(mandateId, DEFAULT_MANDATE_REF, 64),
+            MurabahaJourneyService.TOPIC_ISLAMIC_EVENTS,
+            persisted.entityId(),
+            persisted.metadataJson(),
+            null
+        ));
+        return persisted;
+    }
+
+    private SecurityAuditLogRecord persistAuditRecord(
         String eventType,
         String entityId,
         String actorId,
@@ -324,19 +390,9 @@ public class AuditService {
             payload.put("userAgent", safeUserAgent);
         }
         payload.put("detailSummary", safeDetail);
-        if (extraFields != null && !extraFields.isEmpty()) {
-            Map<String, Object> sanitizedMetadata = new LinkedHashMap<>();
-            extraFields.forEach((k, v) -> {
-                if (k != null && !k.isBlank() && v != null) {
-                    sanitizedMetadata.put(
-                        sanitize(k, 64),
-                        v instanceof String str ? sanitize(str, MAX_DETAIL_LEN) : v
-                    );
-                }
-            });
-            if (!sanitizedMetadata.isEmpty()) {
-                payload.put("metadata", sanitizedMetadata);
-            }
+        Map<String, Object> sanitizedMetadata = sanitizeMetadataMap(extraFields, 0);
+        if (!sanitizedMetadata.isEmpty()) {
+            payload.put("metadata", sanitizedMetadata);
         }
         payload.put("occurredAt", now.toString());
 
@@ -357,20 +413,6 @@ public class AuditService {
             now
         ));
 
-        outboxPublisher.publish(new MurabahaOutboxEvent(
-            "ce-" + UUID.randomUUID(),
-            sanitizeNonBlank(ceType, EVENT_SECURITY_AUDIT, 128),
-            MurabahaJourneyService.CLOUD_EVENTS_SPEC,
-            sanitizeNonBlank(ceSource, DEFAULT_SOURCE, 255),
-            now,
-            validTraceparent,
-            sanitizeNonBlank(mandateId, DEFAULT_MANDATE_REF, 64),
-            MurabahaJourneyService.TOPIC_ISLAMIC_EVENTS,
-            safeEntityId,
-            payloadJson,
-            null
-        ));
-
         LOGGER.info(
             "SECURITY_AUDIT auditId={} eventType={} entityId={} actorId={} outcome={} fapiInteractionId={} ipPresent={}",
             auditId,
@@ -384,6 +426,28 @@ public class AuditService {
         return persisted;
     }
 
+    private static Map<String, Object> sanitizeMetadataMap(Map<?, ?> raw, int depth) {
+        if (raw == null || raw.isEmpty() || depth >= 4) {
+            return Map.of();
+        }
+        Map<String, Object> sanitized = new LinkedHashMap<>();
+        raw.forEach((k, v) -> {
+            if (k != null && v != null) {
+                String keyStr = sanitize(String.valueOf(k), 64);
+                if (!keyStr.isEmpty()) {
+                    if (v instanceof Map<?, ?> nested) {
+                        sanitized.put(keyStr, sanitizeMetadataMap(nested, depth + 1));
+                    } else if (v instanceof String str) {
+                        sanitized.put(keyStr, sanitize(str, MAX_DETAIL_LEN));
+                    } else {
+                        sanitized.put(keyStr, v);
+                    }
+                }
+            }
+        });
+        return sanitized;
+    }
+
     public static String hashIp(String ipAddress) {
         if (ipAddress == null || ipAddress.isBlank()) {
             return null;
@@ -392,16 +456,7 @@ public class AuditService {
     }
 
     public static String sanitize(String value, int maxLength) {
-        if (value == null) {
-            return "";
-        }
-        StringBuilder cleaned = new StringBuilder(Math.min(value.length(), maxLength));
-        int limit = Math.min(value.length(), maxLength);
-        for (int i = 0; i < limit; i++) {
-            char c = value.charAt(i);
-            cleaned.append(Character.isISOControl(c) ? '_' : c);
-        }
-        return cleaned.toString().trim();
+        return SecretRedactor.sanitizeAndRedact(value, maxLength);
     }
 
     private static String sanitizeNullable(String value, int maxLength) {

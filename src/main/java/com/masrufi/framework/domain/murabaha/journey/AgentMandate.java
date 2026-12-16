@@ -24,6 +24,7 @@ public class AgentMandate {
     private LocalDate lastUsageDate;
     private volatile boolean revoked;
     private long version;
+    private boolean newEntity = true;
 
     public AgentMandate(
         String mandateId,
@@ -91,6 +92,7 @@ public class AgentMandate {
         mandate.lastUsageDate = lastUsageDate;
         mandate.revoked = revoked;
         mandate.version = version;
+        mandate.newEntity = false;
         return mandate;
     }
 
@@ -278,6 +280,14 @@ public class AgentMandate {
 
     public long getVersion() {
         return version;
+    }
+
+    public boolean isNewEntity() {
+        return newEntity;
+    }
+
+    public void markPersisted() {
+        this.newEntity = false;
     }
 
     private static String requireNonBlank(String value, String field) {
