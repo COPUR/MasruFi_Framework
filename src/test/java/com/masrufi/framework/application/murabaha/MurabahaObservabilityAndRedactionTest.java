@@ -22,6 +22,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -91,7 +92,28 @@ class MurabahaObservabilityAndRedactionTest {
                 return persisted;
             }
         };
-        OutboxPublishPort outbox = outboxEvents::add;
+        OutboxPublishPort outbox = new OutboxPublishPort() {
+            @Override
+            public PublishConfirmation publish(MurabahaOutboxEvent event) {
+                outboxEvents.add(event);
+                return new PublishConfirmation(event.ceId(), FIXED_NOW);
+            }
+
+            @Override
+            public List<MurabahaOutboxEvent> findByCaseId(String caseId) {
+                return List.of();
+            }
+
+            @Override
+            public List<MurabahaOutboxEvent> findAll() {
+                return outboxEvents;
+            }
+
+            @Override
+            public List<MurabahaOutboxEvent> findByMandateIds(Collection<String> mandateIds) {
+                return List.of();
+            }
+        };
         AuditService auditService = new AuditService(repo, outbox, new ObjectMapper(), FIXED_CLOCK);
 
         String traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
