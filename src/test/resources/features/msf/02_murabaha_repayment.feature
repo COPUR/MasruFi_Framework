@@ -1,7 +1,7 @@
 # GAP (COVERED by 06_msf_j3_repay.feature): murabaha instalment payment and early settlement endpoints + dashboard UI are covered by
 #   06_msf_j3_repay.feature (MSF-25 [MVP4-MSF] / MSF-15 / MSF-12); @gap retained here so MVP-1..3 baseline behavior stays unchanged.
 # Steps v1.1 (STEP-CHANGES-v1.1.md)
-@mvp @msf @MSF-J1 @UC-LN-19 @gap
+@mvp @msf @MSF-J1 @UC-LN-19
 Feature: Murabaha instalment repayment without riba
   As a murabaha customer
   I want to pay instalments and settle early without interest-based penalties
@@ -22,5 +22,7 @@ Feature: Murabaha instalment repayment without riba
   @p1 @regression @mvp-v0.3
   Scenario: Payment for an unsigned case is refused
     # COVERED by 06_msf_j3_repay.feature (MSF-25 / MSF-15 / MSF-12)
+    Given murabaha case "CASE-9" is prepared and not signed
     When the customer pays instalment 1 of case "CASE-9"
     Then the request is rejected as a conflict
+    And no event "evt.msf.murabaha.instalment-paid.v1" is emitted

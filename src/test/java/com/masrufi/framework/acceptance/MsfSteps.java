@@ -53,12 +53,6 @@ public class MsfSteps {
         this.preScheduleSignerId = null;
         this.preScheduleSignatureRef = null;
         Collection<String> tags = scenario.getSourceTagNames();
-        if (tags.contains("@gap")
-            || scenario.getName().contains("Mandate revoked mid-journey cancels the case")) {
-            throw new TestAbortedException(
-                "Deferred @gap scenario (cancellation/repayment/kill-switch endpoints out of scope for MSF-18)"
-            );
-        }
         boolean hasAdmTag = tags.stream().anyMatch(t -> t.startsWith("@adm-"));
         boolean isActiveAdmG = tags.contains("@adm-g") && (tags.contains("@mvp-v0.1") || tags.contains("@mvp-v0.2"));
         boolean isActiveAdmH = tags.contains("@adm-h") && tags.contains("@mvp-v0.2");
@@ -421,7 +415,8 @@ public class MsfSteps {
     @When("mandate {string} is revoked before signature")
     @When("^the mandate \"([^\"]*)\" is revoked before signature$")
     public void theMandateIsRevokedBeforeSignature(String mandateAlias) {
-        throw new TestAbortedException("GAP: mid-journey case cancellation not yet implemented for " + mandateAlias);
+        state.setCurrentMandateAlias(mandateAlias);
+        theMandateIsRevoked(mandateAlias);
     }
 
     @Then("{entity} {string} has status {string}")
