@@ -2,6 +2,8 @@ package com.masrufi.framework.application.murabaha;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.masrufi.framework.application.audit.AuditService;
+import com.masrufi.framework.application.audit.SecretRedactor;
 import com.masrufi.framework.application.idempotency.IdempotencyProperties;
 import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
 import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
@@ -15,6 +17,8 @@ import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleSet;
 import com.masrufi.framework.domain.murabaha.journey.ShariaComplianceException;
 import com.masrufi.framework.domain.murabaha.journey.ShariaScreeningResult;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
@@ -60,6 +64,9 @@ public class MurabahaJourneyService {
     private final AgentKillSwitchService killSwitchService;
     private final MurabahaAssetOwnershipProperties assetOwnershipProperties;
     private final MeterRegistry meterRegistry;
+    private final AuditService auditService;
+    private final MurabahaObservabilityProperties observabilityProperties;
+    private final ObservationRegistry observationRegistry;
 
     @Autowired
     public MurabahaJourneyService(
@@ -74,7 +81,10 @@ public class MurabahaJourneyService {
         ObjectProvider<IdempotencyProperties> idempotencyPropertiesProvider,
         ObjectProvider<AgentKillSwitchService> killSwitchServiceProvider,
         ObjectProvider<MurabahaAssetOwnershipProperties> assetOwnershipPropertiesProvider,
-        ObjectProvider<MeterRegistry> meterRegistryProvider
+        ObjectProvider<MeterRegistry> meterRegistryProvider,
+        ObjectProvider<AuditService> auditServiceProvider,
+        ObjectProvider<MurabahaObservabilityProperties> observabilityPropertiesProvider,
+        ObjectProvider<ObservationRegistry> observationRegistryProvider
     ) {
         this(
             ruleCatalog,
@@ -92,7 +102,12 @@ public class MurabahaJourneyService {
             assetOwnershipPropertiesProvider != null
                 ? assetOwnershipPropertiesProvider.getIfAvailable(MurabahaAssetOwnershipProperties::new)
                 : new MurabahaAssetOwnershipProperties(),
-            meterRegistryProvider != null ? meterRegistryProvider.getIfAvailable() : null
+            meterRegistryProvider != null ? meterRegistryProvider.getIfAvailable() : null,
+            auditServiceProvider != null ? auditServiceProvider.getIfAvailable() : null,
+            observabilityPropertiesProvider != null
+                ? observabilityPropertiesProvider.getIfAvailable(MurabahaObservabilityProperties::new)
+                : new MurabahaObservabilityProperties(),
+            observationRegistryProvider != null ? observationRegistryProvider.getIfAvailable() : null
         );
     }
 
@@ -211,6 +226,9 @@ public class MurabahaJourneyService {
             idempotencyProperties,
             killSwitchService,
             new MurabahaAssetOwnershipProperties(),
+            null,
+            null,
+            new MurabahaObservabilityProperties(),
             null
         );
     }
@@ -227,7 +245,10 @@ public class MurabahaJourneyService {
         IdempotencyProperties idempotencyProperties,
         AgentKillSwitchService killSwitchService,
         MurabahaAssetOwnershipProperties assetOwnershipProperties,
-        MeterRegistry meterRegistry
+        MeterRegistry meterRegistry,
+        AuditService auditService,
+        MurabahaObservabilityProperties observabilityProperties,
+        ObservationRegistry observationRegistry
     ) {
         this.ruleCatalog = Objects.requireNonNull(ruleCatalog, "ruleCatalog must not be null");
         this.mandateRepository = Objects.requireNonNull(mandateRepository, "mandateRepository must not be null");
@@ -242,6 +263,11 @@ public class MurabahaJourneyService {
             "assetOwnershipProperties must not be null"
         );
         this.meterRegistry = meterRegistry;
+        this.auditService = auditService;
+        this.observabilityProperties = observabilityProperties != null
+            ? observabilityProperties
+            : new MurabahaObservabilityProperties();
+        this.observationRegistry = observationRegistry;
         IdempotencyProperties props = Objects.requireNonNull(
             idempotencyProperties,
             "idempotencyProperties must not be null"
@@ -1249,17 +1275,58 @@ public class MurabahaJourneyService {
         String fapiInteractionId,
         String traceparent
     ) {
+        boolean redact = observabilityProperties.isRedactSecrets();
+        String safeActorId = redact ? SecretRedactor.redact(actorId) : actorId;
+        String safeRuleVersion = redact ? SecretRedactor.redact(shariaRuleVersion) : shariaRuleVersion;
+        String safeFapiId = redact ? SecretRedactor.redact(fapiInteractionId) : fapiInteractionId;
+
         Map<String, Object> auditPayload = new LinkedHashMap<>();
         auditPayload.put("caseId", caseId);
         auditPayload.put("mandateId", mandateId);
-        auditPayload.put("actorId", actorId);
+        auditPayload.put("actorId", safeActorId);
         auditPayload.put("actorType", actorType);
         auditPayload.put("decisionStage", decisionStage);
         auditPayload.put("outcome", outcome);
-        auditPayload.put("shariaRuleVersion", shariaRuleVersion);
-        auditPayload.put("fapiInteractionId", fapiInteractionId);
+        auditPayload.put("shariaRuleVersion", safeRuleVersion);
+        auditPayload.put("fapiInteractionId", safeFapiId);
         auditPayload.put("occurredAt", clock.instant().toString());
         emitConfirmedEvent("evt.msf.murabaha.audit.v1", caseId, mandateId, traceparent, auditPayload);
+
+        if (!observabilityProperties.isEnabled()) {
+            return;
+        }
+        if (observationRegistry != null) {
+            Observation.createNotStarted("msf.murabaha.journey", observationRegistry)
+                .lowCardinalityKeyValue("decision.stage", decisionStage)
+                .lowCardinalityKeyValue("outcome", outcome)
+                .highCardinalityKeyValue("agent.id", safeActorId == null ? "" : safeActorId)
+                .highCardinalityKeyValue("mandate.id", mandateId == null ? "" : mandateId)
+                .highCardinalityKeyValue("traceparent", traceparent == null ? "" : traceparent)
+                .observe(() -> {});
+        }
+        if (auditService != null) {
+            Map<String, Object> traceAttributes = new LinkedHashMap<>();
+            traceAttributes.put("agent.id", safeActorId);
+            traceAttributes.put("mandate.id", mandateId);
+
+            Map<String, Object> extraFields = new LinkedHashMap<>();
+            extraFields.put("shariaRuleVersion", safeRuleVersion);
+            extraFields.put("decisionStage", decisionStage);
+            extraFields.put("actorType", actorType);
+            extraFields.put("mandateId", mandateId);
+            extraFields.put("traceAttributes", traceAttributes);
+
+            auditService.recordJourneyAuditTrace(
+                decisionStage,
+                caseId,
+                safeActorId,
+                safeFapiId,
+                traceparent,
+                outcome,
+                "Murabaha stage " + decisionStage + " [" + outcome + "]",
+                extraFields
+            );
+        }
     }
 
     private void emitConfirmedEvent(

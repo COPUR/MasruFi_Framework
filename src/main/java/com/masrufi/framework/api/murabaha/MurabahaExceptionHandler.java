@@ -1,5 +1,6 @@
 package com.masrufi.framework.api.murabaha;
 
+import com.masrufi.framework.application.audit.SecretRedactor;
 import com.masrufi.framework.application.service.IdempotencyConflictException;
 import com.masrufi.framework.domain.murabaha.journey.AgentKillSwitchEngagedException;
 import com.masrufi.framework.domain.murabaha.journey.MandateCapExceededException;
@@ -245,7 +246,7 @@ public class MurabahaExceptionHandler {
             title,
             status.value(),
             code,
-            detail,
+            SecretRedactor.redact(detail),
             request.getRequestURI(),
             (fapiId == null || fapiId.isBlank()) ? null : fapiId
         );

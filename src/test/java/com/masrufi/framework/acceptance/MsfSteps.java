@@ -54,6 +54,8 @@ public class MsfSteps {
         this.preScheduleSignatureRef = null;
         Collection<String> tags = scenario.getSourceTagNames();
         boolean hasAdmTag = tags.stream().anyMatch(t -> t.startsWith("@adm-"));
+        boolean isActiveAdmA = tags.contains("@adm-a") && tags.contains("@mvp-v0.2");
+        boolean isActiveAdmD = tags.contains("@adm-d") && tags.contains("@mvp-v0.2");
         boolean isActiveAdmG = tags.contains("@adm-g") && (tags.contains("@mvp-v0.1") || tags.contains("@mvp-v0.2"));
         boolean isActiveAdmH = tags.contains("@adm-h") && tags.contains("@mvp-v0.2");
         boolean isActiveFamilyBoundary = tags.contains("@adm-prelim") && tags.contains("@p0");
@@ -61,7 +63,8 @@ public class MsfSteps {
         boolean isActivePriceLock = tags.contains("@adm-b") && tags.contains("@price-lock");
         boolean isActiveAssetOwnership = tags.contains("@adm-b") && tags.contains("@p0");
         boolean isActiveCloudEvents = tags.contains("@adm-c") && tags.contains("@p0");
-        if (hasAdmTag && !isActiveAdmG && !isActiveAdmH && !isActiveFamilyBoundary && !isActiveKillSwitch
+        if (hasAdmTag && !isActiveAdmA && !isActiveAdmD && !isActiveAdmG && !isActiveAdmH
+            && !isActiveFamilyBoundary && !isActiveKillSwitch
             && !isActivePriceLock && !isActiveAssetOwnership && !isActiveCloudEvents) {
             throw new TestAbortedException(
                 "Deferred ADM phase under Wave 1 v0.1 freeze (only @adm-g @mvp-v0.1 active)"
