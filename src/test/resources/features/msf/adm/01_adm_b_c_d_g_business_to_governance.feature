@@ -20,9 +20,9 @@ Feature: MSF ADM rules, data, technology and contract compliance for murabaha
     When the markup of case "CASE-5" is changed to 9000.00 AED
     Then the request is rejected as a conflict
 
-  @adm-b @p0 @regression @mvp-v0.2 @UC-LN-19 @gap
+  @adm-b @p0 @regression @mvp-v0.2 @UC-LN-19
   Scenario: The financier must own the asset before the murabaha contract is prepared
-    # GAP: asset ownership step not found in msf-murabaha-v1.yaml (PR #3); confirm with the Sharia domain expert
+    # Sharia rule: financier must own the asset before selling on Murabaha (bay' ma la yamlik prevented)
     Given the request for case "CASE-6" has passed Sharia screening without recorded asset ownership
     When the murabaha contract is prepared for case "CASE-6"
     Then the request is rejected as a conflict

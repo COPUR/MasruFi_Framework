@@ -93,9 +93,16 @@ public final class MurabahaJourneyDtos {
         @NotNull Boolean fixedNonCompoundingPrice
     ) {}
 
+    public record RecordAssetOwnershipRequest(
+        @NotBlank @Pattern(regexp = ID_REGEX) String mandateId,
+        @NotNull Boolean financierOwned,
+        @Pattern(regexp = ID_REGEX) String assetAcquisitionRef,
+        @Pattern(regexp = ID_REGEX) String ownershipEvidenceRef
+    ) {}
+
     public record PrepareMurabahaContractRequest(
         @NotBlank @Pattern(regexp = ID_REGEX) String mandateId,
-        @NotBlank @Pattern(regexp = ID_REGEX) String assetAcquisitionRef
+        @Pattern(regexp = ID_REGEX) String assetAcquisitionRef
     ) {}
 
     public record AmendMarkupRequest(
@@ -221,6 +228,9 @@ public final class MurabahaJourneyDtos {
         String shariaRuleVersion,
         MurabahaCaseStatus status,
         String assetAcquisitionRef,
+        boolean financierAssetOwned,
+        String assetOwnershipEvidenceRef,
+        Instant assetOwnershipRecordedAt,
         String humanSignerId,
         String signatureReference,
         boolean humanSignatureRecorded,
@@ -248,6 +258,9 @@ public final class MurabahaJourneyDtos {
                 financingCase.getShariaRuleVersion(),
                 financingCase.getStatus(),
                 financingCase.getAssetAcquisitionRef(),
+                financingCase.isFinancierAssetOwned(),
+                financingCase.getAssetOwnershipEvidenceRef(),
+                financingCase.getAssetOwnershipRecordedAt(),
                 financingCase.getHumanSignerId(),
                 financingCase.getSignatureReference(),
                 financingCase.isHumanSignatureRecorded(),
