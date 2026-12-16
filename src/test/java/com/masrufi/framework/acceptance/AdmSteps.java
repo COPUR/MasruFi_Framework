@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.masrufi.framework.acceptance.ParameterTypes.MoneyAmount;
+import com.masrufi.framework.application.murabaha.ContractCompatibilityProperties;
+import com.masrufi.framework.contracts.MurabahaContractCompatibilityValidator;
 import io.cucumber.java.After;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
@@ -47,19 +49,30 @@ public class AdmSteps {
 
     private final RequestMappingHandlerMapping handlerMapping;
     private final MsfScenarioState state;
+    private final ContractCompatibilityProperties contractCompatibilityProperties;
     private final ObjectMapper yamlMapper = new ObjectMapper(new YAMLFactory());
 
     private Set<String> documentedOperations = Set.of();
     private Set<String> exposedOperations = Set.of();
     private List<String> missingSchemaRefs = List.of();
     private String engagedKillSwitchAgent;
+    private List<String> asyncApiValidationErrors = List.of();
+    private int asyncApiValidatedEventCount;
+    private Path openApiBaselinePath;
+    private Path openApiCandidatePath;
+    private List<String> openApiBreakingChanges = List.of();
 
     public AdmSteps(
         @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping handlerMapping,
-        MsfScenarioState state
+        MsfScenarioState state,
+        ContractCompatibilityProperties contractCompatibilityProperties
     ) {
         this.handlerMapping = Objects.requireNonNull(handlerMapping, "handlerMapping must not be null");
         this.state = Objects.requireNonNull(state, "state must not be null");
+        this.contractCompatibilityProperties = Objects.requireNonNull(
+            contractCompatibilityProperties,
+            "contractCompatibilityProperties must not be null"
+        );
     }
 
     @After
@@ -342,13 +355,70 @@ public class AdmSteps {
     }
 
     @When("the events emitted in the journey are validated against event contract {string} of repository {string}")
-    public void eventsValidatedAgainstEventContract(String contract, String repo) {
-        throw new TestAbortedException("Deferred under Wave 1 v0.1 ADM freeze");
+    public void eventsValidatedAgainstEventContract(String contract, String repo) throws Exception {
+        assertEquals("MasruFi_Framework", repo);
+        Path contractPath = Path.of(contract);
+        assertTrue(Files.exists(contractPath), "Missing AsyncAPI contract: " + contractPath);
+
+        String caseId = state.getCurrentCaseId();
+        assertFalse(caseId == null || caseId.isBlank(), "Expected active caseId for AsyncAPI validation");
+
+        List<MsfScenarioState.CapturedKafkaEvent> kafkaEvents = state.pollKafkaEventsForCase(
+            caseId,
+            matched -> matched.stream().anyMatch(e -> "evt.msf.murabaha.requested.v1".equals(e.ceType()))
+                && matched.stream().anyMatch(e -> "evt.msf.murabaha.audit.v1".equals(e.ceType())),
+            Duration.ofSeconds(10)
+        );
+        assertFalse(kafkaEvents.isEmpty(), "Expected emitted Kafka events for case " + caseId);
+
+        List<MurabahaContractCompatibilityValidator.EventEnvelope> envelopes = new ArrayList<>();
+        for (MsfScenarioState.CapturedKafkaEvent ev : kafkaEvents) {
+            envelopes.add(new MurabahaContractCompatibilityValidator.EventEnvelope(
+                ev.topic(),
+                ev.ceId(),
+                ev.ceType(),
+                ev.ceSpecVersion(),
+                ev.ceSource(),
+                ev.ceTime(),
+                ev.traceparent(),
+                ev.mandateId(),
+                ev.payloadJson()
+            ));
+        }
+
+        HttpResponse<String> outboxResp = state.get(
+            "/api/v1/msf/murabaha/outbox?caseId=" + caseId,
+            state.getLastAgentId(),
+            "MSF_AGENT"
+        );
+        assertEquals(200, outboxResp.statusCode(), outboxResp.body());
+        JsonNode outboxEvents = state.getLastResponseJson().path("events");
+        assertTrue(outboxEvents.isArray() && !outboxEvents.isEmpty(), "Expected outbox events for case " + caseId);
+        for (JsonNode ev : outboxEvents) {
+            envelopes.add(new MurabahaContractCompatibilityValidator.EventEnvelope(
+                ev.path("topic").asText(),
+                ev.path("ceId").asText(),
+                ev.path("ceType").asText(),
+                ev.path("ceSpecVersion").asText(),
+                ev.path("ceSource").asText(),
+                ev.path("ceTime").asText(),
+                ev.path("traceparent").asText(),
+                ev.path("mandateId").asText(),
+                ev.path("payloadJson").asText()
+            ));
+        }
+
+        MurabahaContractCompatibilityValidator validator =
+            new MurabahaContractCompatibilityValidator(contractCompatibilityProperties);
+        this.asyncApiValidatedEventCount = envelopes.size();
+        this.asyncApiValidationErrors = validator.validateAsyncApiEvents(contractPath, envelopes);
     }
 
     @Then("every emitted event conforms to its schema")
     public void everyEmittedEventConformsToItsSchema() {
-        throw new TestAbortedException("Deferred under Wave 1 v0.1 ADM freeze");
+        assertTrue(asyncApiValidatedEventCount > 0, "Expected at least one validated event");
+        assertTrue(asyncApiValidationErrors.isEmpty(),
+            "AsyncAPI event schema violations: " + asyncApiValidationErrors);
     }
 
     @Then("no call leaves the {string} product family")
@@ -406,17 +476,29 @@ public class AdmSteps {
 
     @Given("contract {string} of repository {string} at its last release is the compatibility baseline")
     public void contractAtLastReleaseIsBaseline(String contract, String repo) {
-        throw new TestAbortedException("Deferred under Wave 1 v0.1 ADM freeze");
+        assertEquals("MasruFi_Framework", repo);
+        Path candidate = Path.of(contract);
+        assertTrue(Files.exists(candidate), "Missing candidate OpenAPI contract: " + candidate);
+        Path baseline = Path.of(contractCompatibilityProperties.getBaselinePath());
+        assertTrue(Files.exists(baseline), "Missing baseline OpenAPI contract: " + baseline);
+        this.openApiCandidatePath = candidate;
+        this.openApiBaselinePath = baseline;
     }
 
     @When("the candidate contract on the main branch is compared with the baseline")
-    public void candidateContractComparedWithBaseline() {
-        throw new TestAbortedException("Deferred under Wave 1 v0.1 ADM freeze");
+    public void candidateContractComparedWithBaseline() throws Exception {
+        MurabahaContractCompatibilityValidator validator =
+            new MurabahaContractCompatibilityValidator(contractCompatibilityProperties);
+        this.openApiBreakingChanges = validator.findOpenApiBreakingChanges(
+            openApiBaselinePath,
+            openApiCandidatePath
+        );
     }
 
     @Then("no breaking change is reported")
     public void noBreakingChangeIsReported() {
-        throw new TestAbortedException("Deferred under Wave 1 v0.1 ADM freeze");
+        assertTrue(openApiBreakingChanges.isEmpty(),
+            "Breaking OpenAPI contract changes detected: " + openApiBreakingChanges);
     }
 
     private static void collectUnresolvedSchemaRefs(JsonNode node, JsonNode schemas, List<String> unresolved) {

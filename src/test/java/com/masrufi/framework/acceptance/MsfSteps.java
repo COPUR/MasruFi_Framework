@@ -60,13 +60,14 @@ public class MsfSteps {
             );
         }
         boolean hasAdmTag = tags.stream().anyMatch(t -> t.startsWith("@adm-"));
-        boolean isActiveAdmG = tags.contains("@adm-g") && tags.contains("@mvp-v0.1");
+        boolean isActiveAdmG = tags.contains("@adm-g") && (tags.contains("@mvp-v0.1") || tags.contains("@mvp-v0.2"));
+        boolean isActiveAdmH = tags.contains("@adm-h") && tags.contains("@mvp-v0.2");
         boolean isActiveFamilyBoundary = tags.contains("@adm-prelim") && tags.contains("@p0");
         boolean isActiveKillSwitch = tags.contains("@adm-prelim") && tags.contains("@kill-switch");
         boolean isActivePriceLock = tags.contains("@adm-b") && tags.contains("@price-lock");
         boolean isActiveAssetOwnership = tags.contains("@adm-b") && tags.contains("@p0");
         boolean isActiveCloudEvents = tags.contains("@adm-c") && tags.contains("@p0");
-        if (hasAdmTag && !isActiveAdmG && !isActiveFamilyBoundary && !isActiveKillSwitch
+        if (hasAdmTag && !isActiveAdmG && !isActiveAdmH && !isActiveFamilyBoundary && !isActiveKillSwitch
             && !isActivePriceLock && !isActiveAssetOwnership && !isActiveCloudEvents) {
             throw new TestAbortedException(
                 "Deferred ADM phase under Wave 1 v0.1 freeze (only @adm-g @mvp-v0.1 active)"

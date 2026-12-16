@@ -2,6 +2,7 @@ package com.masrufi.framework;
 
 import com.masrufi.framework.application.idempotency.IdempotencyProperties;
 import com.masrufi.framework.application.murabaha.AgentKillSwitchProperties;
+import com.masrufi.framework.application.murabaha.ContractCompatibilityProperties;
 import com.masrufi.framework.application.murabaha.MurabahaAssetOwnershipProperties;
 import com.masrufi.framework.application.murabaha.MurabahaOutboxProperties;
 import com.masrufi.framework.application.murabaha.ProductFamilyBoundaryProperties;
@@ -18,7 +19,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
     AgentKillSwitchProperties.class,
     MurabahaOutboxProperties.class,
     ProductFamilyBoundaryProperties.class,
-    MurabahaAssetOwnershipProperties.class
+    MurabahaAssetOwnershipProperties.class,
+    ContractCompatibilityProperties.class
 })
 public class MasrufiFrameworkApplication {
 
