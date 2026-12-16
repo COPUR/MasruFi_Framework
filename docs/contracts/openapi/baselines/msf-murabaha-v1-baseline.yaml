@@ -1,0 +1,849 @@
+openapi: "3.1.0"
+jsonSchemaDialect: "https://json-schema.org/draft/2020-12/schema"
+info:
+  title: MasruFi MSF-J1 Murabaha Financing Journey API
+  version: "1.0.0"
+  summary: Bounded-context Murabaha financing journey (MSF-15 / LN-19) with FAPI2 auth, family mandate enforcement, versioned Sharia screening, HITL human signature, and integer minor-unit schedules.
+  description: |
+    Canonical OpenAPI 3.1.0 contract for the MSF-J1 Murabaha financing journey inside COPUR/MasruFi_Framework.
+    - Bounded strictly inside the MSF (MasruFi) product family (no cross-family runtime/event dependencies).
+    - Requires FAPI2 headers (`Authorization`, `DPoP`, `X-FAPI-Interaction-ID` UUID) and `Idempotency-Key` (24h replay / 409 conflict) on mutating POST commands.
+    - Enforces family-local `AgentMandate` (scope, per-tx/daily caps, asset allow-list, expiry, revocation).
+    - Evaluates financing against an externalized versioned Sharia board rule catalog (`shariaRuleVersion`), failing closed if missing or unapproved.
+    - Enforces HITL human signature (`ROLE_HUMAN_SIGNER`) before deferred repayment schedule activation.
+    - All monetary values use integer minor units (`int64`) + ISO 4217 currency; all errors use RFC 9457 `application/problem+json`.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: https://api.masrufi.example
+    description: MasruFi MSF gateway
+tags:
+  - name: Mandates
+    description: Family-local autonomous agent mandate registration and revocation.
+  - name: MurabahaJourney
+    description: MSF-J1 Murabaha financing request, Sharia screening, contract, HITL sign, and schedule.
+  - name: Outbox
+    description: CloudEvents outbox inspection for evt.msf.murabaha.* events.
+security:
+  - bearerAuth: []
+    dpopProof: []
+paths:
+  /api/v1/msf/mandates:
+    post:
+      operationId: createAgentMandate
+      tags:
+        - Mandates
+      summary: Register a family-local agent mandate
+      parameters:
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMandateRequest"
+      responses:
+        "201":
+          description: Agent mandate created.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MandateResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/msf/mandates/{mandateId}:
+    get:
+      operationId: getAgentMandate
+      tags:
+        - Mandates
+      summary: Retrieve an agent mandate by mandateId
+      parameters:
+        - $ref: "#/components/parameters/MandateIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Mandate details.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MandateResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/msf/mandates/{mandateId}/revoke:
+    post:
+      operationId: revokeAgentMandate
+      tags:
+        - Mandates
+      summary: Revoke a family-local agent mandate immediately
+      parameters:
+        - $ref: "#/components/parameters/MandateIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RevokeMandateRequest"
+      responses:
+        "200":
+          description: Mandate revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MandateResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/msf/murabaha/requests:
+    post:
+      operationId: createMurabahaRequest
+      tags:
+        - MurabahaJourney
+      summary: Step 1 - Submit a Sharia-compliant Murabaha financing request
+      parameters:
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMurabahaFinancingRequest"
+      responses:
+        "201":
+          description: Murabaha financing request recorded.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MurabahaCaseResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+  /api/v1/msf/murabaha/requests/{caseId}/screen:
+    post:
+      operationId: screenMurabahaRequest
+      tags:
+        - MurabahaJourney
+      summary: Step 2 - Screen Murabaha request against versioned Sharia board rule catalog
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScreenMurabahaRequest"
+      responses:
+        "200":
+          description: Screening approved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MurabahaCaseResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+  /api/v1/msf/murabaha/requests/{caseId}/contract:
+    post:
+      operationId: prepareMurabahaContract
+      tags:
+        - MurabahaJourney
+      summary: Step 3 - Confirm asset purchase and prepare cost-plus Murabaha contract (awaits HITL signature)
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PrepareMurabahaContractRequest"
+      responses:
+        "200":
+          description: Contract prepared and pending HITL human signature.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MurabahaCaseResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/msf/murabaha/requests/{caseId}/sign:
+    post:
+      operationId: signMurabahaContract
+      tags:
+        - MurabahaJourney
+      summary: Step 4 - HITL human signature gate (requires ROLE_HUMAN_SIGNER)
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HumanSignatureRequest"
+      responses:
+        "200":
+          description: Contract signed by human authority.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MurabahaCaseResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/msf/murabaha/requests/{caseId}/schedule:
+    post:
+      operationId: generateMurabahaSchedule
+      tags:
+        - MurabahaJourney
+      summary: Step 5 - Generate deterministic integer minor-unit deferred repayment schedule
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateScheduleRequest"
+      responses:
+        "200":
+          description: Deferred repayment schedule generated and active.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MurabahaCaseResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/msf/murabaha/requests/{caseId}:
+    get:
+      operationId: getMurabahaCase
+      tags:
+        - MurabahaJourney
+      summary: Retrieve Murabaha financing case and schedule
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Murabaha case snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MurabahaCaseResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/msf/murabaha/outbox:
+    get:
+      operationId: listMurabahaOutboxEvents
+      tags:
+        - Outbox
+      summary: Snapshot emitted CloudEvents outbox records for a Murabaha case
+      parameters:
+        - name: caseId
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/Identifier"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Outbox event snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OutboxSnapshotResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    dpopProof:
+      type: apiKey
+      in: header
+      name: DPoP
+  parameters:
+    MandateIdPath:
+      name: mandateId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/Identifier"
+    CaseIdPath:
+      name: caseId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/Identifier"
+    FapiInteractionId:
+      name: X-FAPI-Interaction-ID
+      in: header
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: "^[a-zA-Z0-9._:-]{1,128}$"
+    Traceparent:
+      name: traceparent
+      in: header
+      required: false
+      schema:
+        type: string
+        pattern: "^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$"
+  headers:
+    FapiInteractionId:
+      schema:
+        type: string
+        format: uuid
+    Traceparent:
+      schema:
+        type: string
+        pattern: "^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$"
+  responses:
+    BadRequest:
+      description: Validation or header failure.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Unauthorized:
+      description: Missing or invalid Bearer / DPoP authentication.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Forbidden:
+      description: Insufficient authority, mandate violation, or HITL human role required.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    NotFound:
+      description: Resource not found.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Conflict:
+      description: Idempotency-Key conflict or invalid workflow state transition.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    UnprocessableEntity:
+      description: Fail-closed Sharia rule screening rejection.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+  schemas:
+    Identifier:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: "^[a-zA-Z0-9._:-]{1,64}$"
+    CurrencyCode:
+      type: string
+      minLength: 3
+      maxLength: 3
+      pattern: "^[A-Z]{3}$"
+    CaseStatus:
+      type: string
+      enum:
+        - REQUESTED
+        - SHARIA_APPROVED
+        - SHARIA_REJECTED
+        - PENDING_HUMAN_SIGNATURE
+        - CONTRACT_SIGNED
+        - HITL_REJECTED
+        - SCHEDULE_ACTIVE
+    CreateMandateRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - agentId
+        - customerId
+        - scopes
+        - maxFinancingMinor
+        - dailyAggregateCapMinor
+        - currency
+        - allowedAssetCategories
+        - expiresAt
+      properties:
+        agentId:
+          $ref: "#/components/schemas/Identifier"
+        customerId:
+          $ref: "#/components/schemas/Identifier"
+        scopes:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+        maxFinancingMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        dailyAggregateCapMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+        allowedAssetCategories:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+        expiresAt:
+          type: string
+          format: date-time
+    RevokeMandateRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 256
+    MandateResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - mandateId
+        - agentId
+        - customerId
+        - scopes
+        - maxFinancingMinor
+        - dailyAggregateCapMinor
+        - consumedDailyMinor
+        - currency
+        - allowedAssetCategories
+        - expiresAt
+        - revoked
+      properties:
+        mandateId:
+          $ref: "#/components/schemas/Identifier"
+        agentId:
+          $ref: "#/components/schemas/Identifier"
+        customerId:
+          $ref: "#/components/schemas/Identifier"
+        scopes:
+          type: array
+          items:
+            type: string
+        maxFinancingMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        dailyAggregateCapMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        consumedDailyMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+        allowedAssetCategories:
+          type: array
+          items:
+            type: string
+        expiresAt:
+          type: string
+          format: date-time
+        revoked:
+          type: boolean
+    CreateMurabahaFinancingRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - mandateId
+        - customerId
+        - assetCategory
+        - assetDescription
+        - supplierRef
+        - costPriceMinor
+        - proposedMarkupMinor
+        - currency
+        - installmentCount
+        - shariaRuleVersion
+      properties:
+        mandateId:
+          $ref: "#/components/schemas/Identifier"
+        customerId:
+          $ref: "#/components/schemas/Identifier"
+        assetCategory:
+          type: string
+          minLength: 1
+          maxLength: 64
+        assetDescription:
+          type: string
+          minLength: 1
+          maxLength: 256
+        supplierRef:
+          $ref: "#/components/schemas/Identifier"
+        costPriceMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        proposedMarkupMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+        installmentCount:
+          type: integer
+          minimum: 1
+          maximum: 120
+        shariaRuleVersion:
+          type: string
+          minLength: 1
+          maxLength: 64
+    ScreenMurabahaRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - mandateId
+        - supplierOwnershipVerified
+        - fixedNonCompoundingPrice
+      properties:
+        mandateId:
+          $ref: "#/components/schemas/Identifier"
+        supplierOwnershipVerified:
+          type: boolean
+        fixedNonCompoundingPrice:
+          type: boolean
+    PrepareMurabahaContractRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - mandateId
+        - assetAcquisitionRef
+      properties:
+        mandateId:
+          $ref: "#/components/schemas/Identifier"
+        assetAcquisitionRef:
+          $ref: "#/components/schemas/Identifier"
+    HumanSignatureRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - humanSignerId
+        - signatureReference
+        - approved
+      properties:
+        humanSignerId:
+          $ref: "#/components/schemas/Identifier"
+        signatureReference:
+          $ref: "#/components/schemas/Identifier"
+        approved:
+          type: boolean
+    GenerateScheduleRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - mandateId
+        - firstDueDate
+      properties:
+        mandateId:
+          $ref: "#/components/schemas/Identifier"
+        firstDueDate:
+          type: string
+          format: date
+    InstallmentItem:
+      type: object
+      additionalProperties: false
+      required:
+        - installmentNumber
+        - dueDate
+        - amountMinor
+        - currency
+      properties:
+        installmentNumber:
+          type: integer
+          minimum: 1
+        dueDate:
+          type: string
+          format: date
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+    MurabahaCaseResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - caseId
+        - mandateId
+        - customerId
+        - assetCategory
+        - assetDescription
+        - supplierRef
+        - costPriceMinor
+        - markupMinor
+        - totalSaleMinor
+        - currency
+        - installmentCount
+        - shariaRuleVersion
+        - status
+        - humanSignatureRecorded
+        - installments
+      properties:
+        caseId:
+          $ref: "#/components/schemas/Identifier"
+        mandateId:
+          $ref: "#/components/schemas/Identifier"
+        customerId:
+          $ref: "#/components/schemas/Identifier"
+        assetCategory:
+          type: string
+        assetDescription:
+          type: string
+        supplierRef:
+          type: string
+        costPriceMinor:
+          type: integer
+          format: int64
+        markupMinor:
+          type: integer
+          format: int64
+        totalSaleMinor:
+          type: integer
+          format: int64
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+        installmentCount:
+          type: integer
+        shariaRuleVersion:
+          type: string
+        status:
+          $ref: "#/components/schemas/CaseStatus"
+        assetAcquisitionRef:
+          type:
+            - string
+            - "null"
+        humanSignerId:
+          type:
+            - string
+            - "null"
+        signatureReference:
+          type:
+            - string
+            - "null"
+        humanSignatureRecorded:
+          type: boolean
+        screeningNotes:
+          type: array
+          items:
+            type: string
+        installments:
+          type: array
+          items:
+            $ref: "#/components/schemas/InstallmentItem"
+    OutboxEventView:
+      type: object
+      additionalProperties: false
+      required:
+        - ceId
+        - ceType
+        - ceSpecVersion
+        - ceSource
+        - ceTime
+        - traceparent
+        - mandateId
+        - topic
+        - partitionKey
+        - payloadJson
+        - confirmedAt
+      properties:
+        ceId:
+          type: string
+        ceType:
+          type: string
+        ceSpecVersion:
+          type: string
+          const: "1.0"
+        ceSource:
+          type: string
+        ceTime:
+          type: string
+          format: date-time
+        traceparent:
+          type: string
+        mandateId:
+          type: string
+        topic:
+          type: string
+        partitionKey:
+          type: string
+        payloadJson:
+          type: string
+        confirmedAt:
+          type: string
+          format: date-time
+    OutboxSnapshotResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - events
+      properties:
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/OutboxEventView"
+    ProblemDetails:
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - title
+        - status
+        - code
+        - detail
+        - instance
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+          minLength: 1
+          maxLength: 256
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+        detail:
+          type: string
+          minLength: 1
+          maxLength: 512
+        instance:
+          type: string
+          minLength: 1
+          maxLength: 256
+        fapiInteractionId:
+          type:
+            - string
+            - "null"
