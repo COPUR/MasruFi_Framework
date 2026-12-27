@@ -19,7 +19,7 @@ concurrency:
 jobs:
   regression:
     name: MVP Cumulative Acceptance & Regression Gate
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, copur-free]
     permissions:
       contents: read
       pull-requests: write
