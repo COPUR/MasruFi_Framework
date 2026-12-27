@@ -131,3 +131,4 @@ locked_grader_sha256:
 - Murabaha instalment repayment and early settlement without riba | tests=5 | failures=0 | errors=0 | skipped=0 | PASS
 - MSF ADM rules, data, technology and contract compliance for murabaha | tests=7 | failures=0 | errors=0 | skipped=6 | PASS
 - MSF ADM guardrails and change rules | tests=3 | failures=0 | errors=0 | skipped=3 | PASS
+- com.masrufi.framework.acceptance.GoldenPrinciplesAdditionsLockedTest | tests=3 | failures=0 | errors=0 | skipped=0 | PASS
