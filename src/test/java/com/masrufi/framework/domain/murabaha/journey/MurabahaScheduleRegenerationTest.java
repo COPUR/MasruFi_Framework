@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 class MurabahaScheduleRegenerationTest {
 
     private static MurabahaFinancingCase signedActiveCase(long costMinor, long markupMinor, int count) {
-        MurabahaFinancingCase c = MurabahaFinancingCase.request(
+        MurabahaFinancingCase c = MurabahaFinancingCase.rehydrate(
             "CASE-MSF39-1",
             "MND-MSF39-1",
             "CUST-1",
@@ -27,12 +27,17 @@ class MurabahaScheduleRegenerationTest {
             markupMinor,
             "AED",
             count,
-            "SHARIA-2026-V1"
+            "SHARIA-2026-V1",
+            MurabahaCaseStatus.CONTRACT_SIGNED,
+            List.of("Halal asset"),
+            "ACQ-1",
+            "SIGNER-1",
+            "SIG-1",
+            Instant.parse("2026-01-01T10:00:00Z"),
+            true,
+            List.of(),
+            0L
         );
-        c.markShariaApproved(List.of("Halal asset"));
-        c.recordFinancierAssetOwnership(Instant.parse("2026-01-01T09:00:00Z"), "OWN-1");
-        c.prepareContract("ACQ-1");
-        c.recordHumanSignature("SIGNER-1", "SIG-1", true, Instant.parse("2026-01-01T10:00:00Z"));
         c.generateSchedule(LocalDate.of(2026, 2, 1));
         return c;
     }

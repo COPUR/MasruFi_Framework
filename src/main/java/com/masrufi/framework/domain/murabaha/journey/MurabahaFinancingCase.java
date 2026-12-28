@@ -583,6 +583,116 @@ public class MurabahaFinancingCase {
         return remainingMinor;
     }
 
+    /**
+     * Applies a partial instalment payment and regenerates all remaining monthly instalments
+     * without altering the total contracted profit (markupMinor) or totalSaleMinor.
+     */
+    public PartialPaymentScheduleOutcome regenerateScheduleAfterPartialPayment(
+        int installmentNumber,
+        long partialAmountMinor,
+        Instant paidAt
+    ) {
+        Objects.requireNonNull(paidAt, "paidAt must not be null");
+        if (status != MurabahaCaseStatus.SCHEDULE_ACTIVE || !humanSignatureRecorded) {
+            throw new MurabahaStateConflictException(
+                "schedule_active_required",
+                "Signed active repayment schedule is mandatory before regenerating schedule"
+            );
+        }
+        if (installmentNumber < 1 || installmentNumber > installments.size()) {
+            throw new MurabahaStateConflictException(
+                "installment_not_found",
+                "Installment " + installmentNumber + " is outside scheduled range"
+            );
+        }
+        MurabahaInstallment target = installments.get(installmentNumber - 1);
+        if ("PAID".equalsIgnoreCase(target.status()) || "PARTIALLY_PAID".equalsIgnoreCase(target.status())) {
+            throw new MurabahaStateConflictException(
+                "installment_already_paid",
+                "Installment " + installmentNumber + " is already settled or partially paid"
+            );
+        }
+        if (partialAmountMinor <= 0L || partialAmountMinor >= target.amountMinor()) {
+            throw new IllegalArgumentException(
+                "partialAmountMinor must be > 0 and strictly less than scheduled instalment amount " + target.amountMinor()
+            );
+        }
+
+        List<MurabahaInstallment> updated = new ArrayList<>(installments);
+        updated.set(
+            installmentNumber - 1,
+            new MurabahaInstallment(
+                target.installmentNumber(),
+                target.dueDate(),
+                partialAmountMinor,
+                target.currency(),
+                "PARTIALLY_PAID",
+                0L,
+                paidAt
+            )
+        );
+
+        List<Integer> remainingIndices = new ArrayList<>();
+        long alreadySettledMinor = 0L;
+        for (int i = 0; i < updated.size(); i++) {
+            MurabahaInstallment inst = updated.get(i);
+            if ("PAID".equalsIgnoreCase(inst.status()) || "PARTIALLY_PAID".equalsIgnoreCase(inst.status())) {
+                alreadySettledMinor += inst.amountMinor();
+            } else {
+                remainingIndices.add(i);
+            }
+        }
+
+        long remainingBalanceMinor = Math.subtractExact(totalSaleMinor, alreadySettledMinor);
+        if (remainingIndices.isEmpty()) {
+            updated.add(
+                new MurabahaInstallment(
+                    updated.size() + 1,
+                    target.dueDate().plusMonths(1),
+                    remainingBalanceMinor,
+                    currency,
+                    "DUE",
+                    0L,
+                    null
+                )
+            );
+        } else {
+            int remainingCount = remainingIndices.size();
+            long base = remainingBalanceMinor / remainingCount;
+            long remainder = remainingBalanceMinor % remainingCount;
+            for (int j = 0; j < remainingCount; j++) {
+                int idx = remainingIndices.get(j);
+                MurabahaInstallment existing = updated.get(idx);
+                long newAmount = base + (j < remainder ? 1L : 0L);
+                updated.set(
+                    idx,
+                    new MurabahaInstallment(
+                        existing.installmentNumber(),
+                        existing.dueDate(),
+                        newAmount,
+                        existing.currency(),
+                        "DUE",
+                        existing.charityDonationMinor(),
+                        null
+                    )
+                );
+            }
+        }
+
+        this.installments = List.copyOf(updated);
+        return new PartialPaymentScheduleOutcome(
+            installmentNumber,
+            partialAmountMinor,
+            markupMinor,
+            totalSaleMinor,
+            getOutstandingBalanceMinor(),
+            remainingIndices.isEmpty() ? 1 : remainingIndices.size(),
+            this.installments,
+            currency,
+            paidAt
+        );
+    }
+
     public long getOutstandingBalanceMinor() {
         if (status == MurabahaCaseStatus.SETTLED) {
             return 0L;
@@ -592,7 +702,7 @@ public class MurabahaFinancingCase {
         }
         long sum = 0L;
         for (MurabahaInstallment inst : installments) {
-            if (!"PAID".equalsIgnoreCase(inst.status())) {
+            if (!"PAID".equalsIgnoreCase(inst.status()) && !"PARTIALLY_PAID".equalsIgnoreCase(inst.status())) {
                 sum += inst.amountMinor();
             }
         }
@@ -610,6 +720,18 @@ public class MurabahaFinancingCase {
         }
         return sum;
     }
+
+    public record PartialPaymentScheduleOutcome(
+        int installmentNumber,
+        long partialAmountPaidMinor,
+        long totalContractedProfitMinor,
+        long totalSaleMinor,
+        long outstandingBalanceMinor,
+        int remainingInstallmentCount,
+        List<MurabahaInstallment> regeneratedSchedule,
+        String currency,
+        Instant regeneratedAt
+    ) {}
 
     public record PaidInstallmentOutcome(
         int installmentNumber,

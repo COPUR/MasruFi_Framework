@@ -15,6 +15,8 @@ import com.masrufi.framework.domain.murabaha.journey.MurabahaStateConflictExcept
 import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleCatalog;
 import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleSet;
 import com.masrufi.framework.domain.murabaha.journey.ShariaComplianceException;
+import com.masrufi.framework.infrastructure.persistence.murabaha.PaymentScheduleJpaEntity;
+import com.masrufi.framework.infrastructure.persistence.murabaha.PaymentScheduleSpringDataRepository;
 import com.masrufi.framework.domain.murabaha.journey.ShariaScreeningResult;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.observation.Observation;
@@ -67,6 +69,12 @@ public class MurabahaJourneyService {
     private final AuditService auditService;
     private final MurabahaObservabilityProperties observabilityProperties;
     private final ObservationRegistry observationRegistry;
+    private PaymentScheduleSpringDataRepository paymentScheduleRepository;
+
+    @Autowired(required = false)
+    public void setPaymentScheduleRepository(PaymentScheduleSpringDataRepository paymentScheduleRepository) {
+        this.paymentScheduleRepository = paymentScheduleRepository;
+    }
 
     @Autowired
     public MurabahaJourneyService(
@@ -1052,6 +1060,129 @@ public class MurabahaJourneyService {
             }
         );
     }
+
+    @Transactional
+    public ScheduleRegenerationResult regenerateScheduleAfterPartialPayment(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String actorId,
+        String caseId,
+        int installmentNumber,
+        long partialAmountMinor
+    ) {
+        String validTraceparent = resolveTraceparent(traceparent);
+        if (killSwitchService != null) {
+            killSwitchService.assertAgentAllowed(actorId);
+        }
+        String fp = IdempotencyStore.fingerprint(
+            "partial-pay-regen:" + actorId + "|" + caseId + "|" + installmentNumber + "|" + partialAmountMinor
+        );
+        return idempotencyStore.executeScoped(
+            "murabaha:partial-pay-regen:" + actorId,
+            idempotencyKey,
+            fp,
+            ScheduleRegenerationResult.class,
+            () -> {
+                MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
+                AgentMandate mandate = mandateRepository.findById(financingCase.getMandateId())
+                    .orElseThrow(() -> new MandateViolationException("Mandate not found: " + financingCase.getMandateId()));
+                assertAuthorizedCustomerOrSigner(financingCase, mandate, actorId, "regenerate schedule after partial payment");
+
+                Instant now = clock.instant();
+                MurabahaFinancingCase.PartialPaymentScheduleOutcome outcome =
+                    financingCase.regenerateScheduleAfterPartialPayment(installmentNumber, partialAmountMinor, now);
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
+
+                if (paymentScheduleRepository != null) {
+                    String installmentsJson;
+                    try {
+                        installmentsJson = objectMapper.writeValueAsString(outcome.regeneratedSchedule());
+                    } catch (Exception ex) {
+                        throw new IllegalStateException("Failed to serialize regenerated payment schedule", ex);
+                    }
+                    PaymentScheduleJpaEntity scheduleEntity = paymentScheduleRepository.findByCaseId(caseId)
+                        .map(existing -> {
+                            existing.updateSchedule(
+                                savedCase.getTotalSaleMinor(),
+                                savedCase.getMarkupMinor(),
+                                outcome.outstandingBalanceMinor(),
+                                installmentsJson,
+                                now
+                            );
+                            return existing;
+                        })
+                        .orElseGet(() -> new PaymentScheduleJpaEntity(
+                            "sched-" + caseId,
+                            caseId,
+                            savedCase.getTotalSaleMinor(),
+                            savedCase.getMarkupMinor(),
+                            outcome.outstandingBalanceMinor(),
+                            installmentsJson,
+                            now
+                        ));
+                    paymentScheduleRepository.saveAndFlush(scheduleEntity);
+                }
+
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("caseId", caseId);
+                payload.put("mandateId", savedCase.getMandateId());
+                payload.put("installmentNumber", installmentNumber);
+                payload.put("partialAmountPaidMinor", outcome.partialAmountPaidMinor());
+                payload.put("totalContractedProfitMinor", outcome.totalContractedProfitMinor());
+                payload.put("totalSaleMinor", outcome.totalSaleMinor());
+                payload.put("outstandingBalanceMinor", outcome.outstandingBalanceMinor());
+                payload.put("remainingInstallmentCount", outcome.remainingInstallmentCount());
+                payload.put("currency", savedCase.getCurrency());
+                payload.put("regeneratedAt", now.toString());
+
+                emitConfirmedEvent(
+                    "evt.msf.murabaha.schedule-regenerated.v1",
+                    caseId,
+                    savedCase.getMandateId(),
+                    validTraceparent,
+                    payload
+                );
+                emitAuditEvent(
+                    caseId,
+                    savedCase.getMandateId(),
+                    actorId,
+                    "CUSTOMER",
+                    "REGENERATE_SCHEDULE",
+                    "ALLOWED",
+                    savedCase.getShariaRuleVersion(),
+                    fapiInteractionId,
+                    validTraceparent
+                );
+
+                return new ScheduleRegenerationResult(
+                    caseId,
+                    installmentNumber,
+                    outcome.partialAmountPaidMinor(),
+                    outcome.totalContractedProfitMinor(),
+                    outcome.totalSaleMinor(),
+                    outcome.outstandingBalanceMinor(),
+                    outcome.remainingInstallmentCount(),
+                    outcome.regeneratedSchedule(),
+                    savedCase.getCurrency(),
+                    now
+                );
+            }
+        );
+    }
+
+    public record ScheduleRegenerationResult(
+        String caseId,
+        int installmentNumber,
+        long partialAmountPaidMinor,
+        long totalContractedProfitMinor,
+        long totalSaleMinor,
+        long outstandingBalanceMinor,
+        int remainingInstallmentCount,
+        List<MurabahaInstallment> regeneratedSchedule,
+        String currency,
+        Instant regeneratedAt
+    ) {}
 
     @Transactional
     public EarlySettlementResult settleEarly(
