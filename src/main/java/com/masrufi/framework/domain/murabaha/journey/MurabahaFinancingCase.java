@@ -611,6 +611,58 @@ public class MurabahaFinancingCase {
         return sum;
     }
 
+    /**
+     * Generates an itemized repayment receipt splitting the paid instalment into principal and profit
+     * allocations proportionally to costPriceMinor and markupMinor, with zero interest.
+     */
+    public RepaymentReceiptBreakdown generateRepaymentReceipt(
+        int installmentNumber,
+        String paymentId,
+        Instant issuedAt
+    ) {
+        Objects.requireNonNull(issuedAt, "issuedAt must not be null");
+        String resolvedPaymentId = requireNonBlank(paymentId, "paymentId");
+        if (installmentNumber < 1 || installmentNumber > installments.size()) {
+            throw new MurabahaStateConflictException(
+                "installment_not_found",
+                "Installment " + installmentNumber + " is outside scheduled range"
+            );
+        }
+        MurabahaInstallment inst = installments.get(installmentNumber - 1);
+        if (!"PAID".equalsIgnoreCase(inst.status()) && !"PARTIALLY_PAID".equalsIgnoreCase(inst.status())) {
+            throw new MurabahaStateConflictException(
+                "installment_not_paid",
+                "Installment " + installmentNumber + " must be paid before generating a receipt"
+            );
+        }
+        long totalPaid = inst.amountMinor();
+        long profitAllocated = Math.multiplyExact(totalPaid, markupMinor) / totalSaleMinor;
+        long principalAllocated = Math.subtractExact(totalPaid, profitAllocated);
+        return new RepaymentReceiptBreakdown(
+            resolvedPaymentId,
+            installmentNumber,
+            totalPaid,
+            principalAllocated,
+            profitAllocated,
+            inst.charityDonationMinor(),
+            0L,
+            currency,
+            issuedAt
+        );
+    }
+
+    public record RepaymentReceiptBreakdown(
+        String paymentId,
+        int installmentNumber,
+        long totalPaidMinor,
+        long principalAllocatedMinor,
+        long profitAllocatedMinor,
+        long charityDonationMinor,
+        long interestAccruedMinor,
+        String currency,
+        Instant issuedAt
+    ) {}
+
     public record PaidInstallmentOutcome(
         int installmentNumber,
         long amountDueMinor,
