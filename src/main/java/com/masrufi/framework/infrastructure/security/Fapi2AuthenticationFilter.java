@@ -54,6 +54,21 @@ public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
         String authHeader = request.getHeader("Authorization");
         String dpopHeader = request.getHeader("DPoP");
         String fapiId = request.getHeader("X-FAPI-Interaction-ID");
+        String tenantIdHeader = request.getHeader("X-Tenant-Id");
+
+        if (tenantIdHeader != null) {
+            SecurityContextHolder.clearContext();
+            writeProblem(
+                response,
+                HttpStatus.FORBIDDEN,
+                "unsolicited_tenant_header",
+                "Forbidden",
+                "Unsolicited or malformed X-Tenant-Id header is not permitted in single-institution mode",
+                request.getRequestURI(),
+                fapiId
+            );
+            return;
+        }
 
         String token = extractAccessToken(authHeader);
         if (token == null) {
