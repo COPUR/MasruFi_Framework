@@ -9,11 +9,28 @@ import jakarta.persistence.Version;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class MurabahaProfitRateDisclosureTest {
 
-    private final ShariaBoardRuleCatalog ruleCatalog = ShariaBoardRuleCatalog.defaultCatalog();
+    private static final ShariaBoardRuleSet APPROVED_RULE_SET = new ShariaBoardRuleSet(
+        "SHARIA-2026-V1",
+        "MURABAHA",
+        ShariaBoardRuleSet.BoardApprovalStatus.APPROVED,
+        "SHARIA-BOARD",
+        Instant.parse("2025-01-01T00:00:00Z"),
+        1500,
+        Set.of("VEHICLE", "HOME"),
+        Set.of("GAMBLING"),
+        true,
+        true,
+        true
+    );
+
+    private static final ShariaBoardRuleCatalog RULE_CATALOG = version ->
+        "SHARIA-2026-V1".equals(version) ? Optional.of(APPROVED_RULE_SET) : Optional.empty();
 
     private static MurabahaFinancingCase preparedCaseWithOwnership(long costMinor, long markupMinor) {
         MurabahaFinancingCase c = MurabahaFinancingCase.request(
@@ -29,7 +46,7 @@ class MurabahaProfitRateDisclosureTest {
             12,
             "SHARIA-2026-V1"
         );
-        c.screen(ShariaBoardRuleCatalog.defaultCatalog(), true, true, Instant.parse("2026-01-01T08:00:00Z"));
+        c.screen(RULE_CATALOG, true, true, Instant.parse("2026-01-01T08:00:00Z"));
         c.recordFinancierAssetOwnership(true, "ACQ-42", "OWN-EVIDENCE-42", Instant.parse("2026-01-01T09:00:00Z"));
         c.prepareContract("ACQ-42");
         return c;
@@ -41,7 +58,7 @@ class MurabahaProfitRateDisclosureTest {
         Instant disclosedAt = Instant.parse("2026-01-01T09:30:00Z");
 
         MurabahaFinancingCase.ProfitRateDisclosure disclosure =
-            financingCase.discloseProfitRate(ruleCatalog, true, disclosedAt);
+            financingCase.discloseProfitRate(RULE_CATALOG, true, disclosedAt);
 
         assertThat(disclosure.caseId()).isEqualTo("CASE-MSF42-1");
         assertThat(disclosure.costPriceMinor()).isEqualTo(10_000_000L);
@@ -68,10 +85,10 @@ class MurabahaProfitRateDisclosureTest {
             12,
             "SHARIA-2026-V1"
         );
-        financingCase.screen(ruleCatalog, true, true, Instant.parse("2026-01-01T08:00:00Z"));
+        financingCase.screen(RULE_CATALOG, true, true, Instant.parse("2026-01-01T08:00:00Z"));
 
         assertThatThrownBy(() ->
-            financingCase.discloseProfitRate(ruleCatalog, true, Instant.parse("2026-01-01T09:30:00Z")))
+            financingCase.discloseProfitRate(RULE_CATALOG, true, Instant.parse("2026-01-01T09:30:00Z")))
             .isInstanceOf(MurabahaStateConflictException.class)
             .hasMessageContaining("asset ownership");
     }
@@ -82,7 +99,7 @@ class MurabahaProfitRateDisclosureTest {
         signedCase.recordHumanSignature("SIGNER-1", "SIG-42", true, Instant.parse("2026-01-01T10:00:00Z"));
 
         assertThatThrownBy(() ->
-            signedCase.discloseProfitRate(ruleCatalog, true, Instant.parse("2026-01-01T10:05:00Z")))
+            signedCase.discloseProfitRate(RULE_CATALOG, true, Instant.parse("2026-01-01T10:05:00Z")))
             .isInstanceOf(MurabahaStateConflictException.class);
         assertThatThrownBy(() ->
             signedCase.amendMarkup(900_000L, Instant.parse("2026-01-01T10:06:00Z")))
