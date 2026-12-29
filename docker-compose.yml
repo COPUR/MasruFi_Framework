@@ -7,6 +7,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./deploy/postgres/init-roles-and-pgaudit.sql:/docker-entrypoint-initdb.d/01-roles-and-pgaudit.sql:ro
     cpus: "0.5"
     mem_limit: 256m
     healthcheck:
@@ -38,7 +39,7 @@ services:
       - ${MSF_ENV_FILE:-.env}
     environment:
       PORT: ${PORT:-8080}
-      DATABASE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-masrufi_db}
+      DATABASE_URL: ${DATABASE_URL:-jdbc:postgresql://postgres:5432/${POSTGRES_DB:-masrufi_db}?sslmode=verify-full&prepareThreshold=0}
       DATABASE_USERNAME: ${POSTGRES_USER:-masrufi_user}
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       REDIS_HOST: redis
