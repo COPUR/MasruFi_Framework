@@ -22,6 +22,8 @@ channels:
         $ref: "#/components/messages/MurabahaShariaScreenedEvent"
       murabahaContractPrepared:
         $ref: "#/components/messages/MurabahaContractPreparedEvent"
+      murabahaProfitRateDisclosed:
+        $ref: "#/components/messages/MurabahaProfitRateDisclosedEvent"
       murabahaMarkupAmended:
         $ref: "#/components/messages/MurabahaMarkupAmendedEvent"
       murabahaContractSigned:
@@ -44,6 +46,7 @@ operations:
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaRequested"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaShariaScreened"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaContractPrepared"
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaProfitRateDisclosed"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaMarkupAmended"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaContractSigned"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaScheduleGenerated"
@@ -74,6 +77,7 @@ components:
             - evt.msf.murabaha.requested.v1
             - evt.msf.murabaha.sharia-screened.v1
             - evt.msf.murabaha.contract-prepared.v1
+            - evt.msf.murabaha.profit-rate-disclosed.v1
             - evt.msf.murabaha.markup-amended.v1
             - evt.msf.murabaha.contract-signed.v1
             - evt.msf.murabaha.schedule-generated.v1
@@ -207,6 +211,67 @@ components:
         awaitingHumanSignature:
           type: boolean
           const: true
+    MurabahaProfitRateDisclosedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - disclosureId
+        - caseId
+        - mandateId
+        - costPriceMinor
+        - markupMinor
+        - totalSaleMinor
+        - profitRateBps
+        - currency
+        - shariaRuleVersion
+        - assetOwnershipVerified
+        - immutableBeforeAcceptance
+        - interestAccruedMinor
+        - disclosureDigest
+        - disclosedAt
+      properties:
+        disclosureId:
+          type: string
+          minLength: 1
+        caseId:
+          type: string
+          minLength: 1
+        mandateId:
+          type: string
+          minLength: 1
+        costPriceMinor:
+          type: integer
+          minimum: 1
+        markupMinor:
+          type: integer
+          minimum: 0
+        totalSaleMinor:
+          type: integer
+          minimum: 1
+        profitRateBps:
+          type: integer
+          minimum: 0
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        shariaRuleVersion:
+          type: string
+          minLength: 1
+        assetOwnershipVerified:
+          type: boolean
+          const: true
+        immutableBeforeAcceptance:
+          type: boolean
+          const: true
+        interestAccruedMinor:
+          type: integer
+          const: 0
+        disclosureDigest:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+        disclosedAt:
+          type: string
+          format: date-time
     MurabahaMarkupAmendedPayload:
       type: object
       additionalProperties: false
@@ -460,6 +525,13 @@ components:
         $ref: "#/components/schemas/CloudEventsHeaders"
       payload:
         $ref: "#/components/schemas/MurabahaContractPreparedPayload"
+    MurabahaProfitRateDisclosedEvent:
+      name: evt.msf.murabaha.profit-rate-disclosed.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/MurabahaProfitRateDisclosedPayload"
     MurabahaMarkupAmendedEvent:
       name: evt.msf.murabaha.markup-amended.v1
       contentType: application/json

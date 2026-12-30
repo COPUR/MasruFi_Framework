@@ -1,8 +1,13 @@
 package com.masrufi.framework.domain.murabaha.journey;
 
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 
@@ -610,6 +615,109 @@ public class MurabahaFinancingCase {
         }
         return sum;
     }
+
+    /**
+     * Discloses cost price, markup, total sale price, and effective profit rate (bps) immutably
+     * before customer acceptance, failing closed on missing asset ownership, post-acceptance mutation,
+     * or Sharia board rule violations (MSF-42).
+     */
+    public ProfitRateDisclosure discloseProfitRate(
+        ShariaBoardRuleCatalog catalog,
+        boolean requireAssetOwnership,
+        Instant disclosedAt
+    ) {
+        Objects.requireNonNull(catalog, "catalog must not be null");
+        Objects.requireNonNull(disclosedAt, "disclosedAt must not be null");
+
+        assertPreSignatureMarkupAmendable();
+
+        if (status == MurabahaCaseStatus.REQUESTED) {
+            throw new MurabahaStateConflictException(
+                "sharia_approval_required",
+                "Sharia screening must be APPROVED before profit-rate disclosure"
+            );
+        }
+
+        if (requireAssetOwnership && !this.financierAssetOwned) {
+            throw new MurabahaStateConflictException(
+                "asset_ownership_required",
+                "Financier asset ownership is required before profit-rate disclosure (bay' ma la yamlik)"
+            );
+        }
+
+        ShariaBoardRuleSet ruleSet = catalog.findByVersion(shariaRuleVersion)
+            .orElseThrow(() -> new ShariaComplianceException(
+                "Unknown Sharia board rule version: " + shariaRuleVersion
+            ));
+        if (ruleSet.boardApprovalStatus() != ShariaBoardRuleSet.BoardApprovalStatus.APPROVED) {
+            throw new ShariaComplianceException(
+                "Sharia rule version '" + shariaRuleVersion + "' is not APPROVED"
+            );
+        }
+        if (disclosedAt.isBefore(ruleSet.effectiveFrom())) {
+            throw new ShariaComplianceException(
+                "Sharia rule version '" + shariaRuleVersion + "' is not yet effective"
+            );
+        }
+        if (!ruleSet.requireFixedNonCompoundingPrice()) {
+            throw new ShariaComplianceException(
+                "Sharia rule version '" + shariaRuleVersion + "' must require fixed non-compounding price"
+            );
+        }
+
+        long expectedTotal = Math.addExact(costPriceMinor, markupMinor);
+        if (expectedTotal != totalSaleMinor) {
+            throw new ShariaComplianceException("Inconsistent Murabaha total sale price invariant");
+        }
+
+        BigInteger scaledMarkup = BigInteger.valueOf(markupMinor).multiply(BigInteger.valueOf(10_000L));
+        BigInteger costBig = BigInteger.valueOf(costPriceMinor);
+        long profitRateBps = scaledMarkup.divide(costBig).longValueExact();
+        BigInteger maxAllowedScaled = costBig.multiply(BigInteger.valueOf(ruleSet.maxMarkupBps()));
+        if (scaledMarkup.compareTo(maxAllowedScaled) > 0) {
+            throw new ShariaComplianceException(
+                "Profit rate " + profitRateBps + " bps exceeds Sharia board cap " + ruleSet.maxMarkupBps() + " bps"
+            );
+        }
+
+        String canonical = caseId + "|" + costPriceMinor + "|" + markupMinor + "|" + totalSaleMinor
+            + "|" + profitRateBps + "|" + currency + "|" + shariaRuleVersion;
+        String digest;
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            digest = HexFormat.of().formatHex(md.digest(canonical.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
+
+        return new ProfitRateDisclosure(
+            caseId,
+            costPriceMinor,
+            markupMinor,
+            totalSaleMinor,
+            profitRateBps,
+            currency,
+            shariaRuleVersion,
+            this.financierAssetOwned,
+            true,
+            digest,
+            disclosedAt
+        );
+    }
+
+    public record ProfitRateDisclosure(
+        String caseId,
+        long costPriceMinor,
+        long markupMinor,
+        long totalSaleMinor,
+        long profitRateBps,
+        String currency,
+        String shariaRuleVersion,
+        boolean assetOwnershipVerified,
+        boolean immutableBeforeAcceptance,
+        String disclosureDigest,
+        Instant disclosedAt
+    ) {}
 
     public record PaidInstallmentOutcome(
         int installmentNumber,

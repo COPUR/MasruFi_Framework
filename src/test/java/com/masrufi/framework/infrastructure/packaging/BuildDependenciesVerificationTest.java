@@ -120,7 +120,7 @@ class BuildDependenciesVerificationTest {
         String buildGradle = Files.readString(Path.of("build.gradle"), StandardCharsets.UTF_8);
 
         List<String> requiredDeclarations = List.of(
-            "org.springframework.boot:spring-boot-starter-aop",
+            "org.springframework.boot:spring-boot-starter-aspectj",
             "org.springframework.boot:spring-boot-configuration-processor",
             "com.fasterxml.jackson.datatype:jackson-datatype-jsr310",
             "jakarta.validation:jakarta.validation-api",
