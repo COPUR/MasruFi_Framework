@@ -62,9 +62,9 @@ services:
     cpus: "1.0"
     mem_limit: 768m
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:${PORT:-8080}/actuator/health | grep -q '\"UP\"'"]
-      interval: 5s
-      timeout: 3s
+      test: ["CMD", "java", "-jar", "/app/app.jar", "--healthcheck"]
+      interval: 10s
+      timeout: 5s
       start_period: 25s
       retries: 20
     restart: unless-stopped

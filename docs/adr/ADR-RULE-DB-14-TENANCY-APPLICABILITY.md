@@ -28,7 +28,7 @@ The Golden Principles v4.0 additions introduce:
 3. **Pooling, TLS, Audit, and Runtime Hardening**:
    - `RULE-DB-07` addendum: PostgreSQL connections enforce `sslmode=verify-full`, `prepareThreshold=0`, and PgBouncer `pool_mode = transaction` (`deploy/pgbouncer.ini`).
    - `RULE-SEC-10`: `pgAudit` extension bootstrap and JPA `ComplianceAuditEntityListener` (`@PrePersist`, `@PreUpdate`, `@PreRemove`) provide compliance audit trails.
-   - `RULE-K8S-01`: `Dockerfile` runtime stage uses a pinned, shell-free distroless Java 21 JRE image (`nonroot`).
+   - `RULE-K8S-01`: `Dockerfile` runtime stage uses a pinned, shell-free distroless Java 25 JRE image (`nonroot`).
 
 ## Consequences
 
