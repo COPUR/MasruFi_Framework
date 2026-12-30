@@ -35,10 +35,6 @@ public class LocalOidcController {
     private final LocalOidcIssuerService issuerService;
     private final ObjectMapper objectMapper;
 
-    public LocalOidcController(LocalOidcIssuerService issuerService) {
-        this(issuerService, new ObjectMapper());
-    }
-
     @Autowired
     public LocalOidcController(LocalOidcIssuerService issuerService, ObjectMapper objectMapper) {
         this.issuerService = Objects.requireNonNull(issuerService, "issuerService must not be null");
