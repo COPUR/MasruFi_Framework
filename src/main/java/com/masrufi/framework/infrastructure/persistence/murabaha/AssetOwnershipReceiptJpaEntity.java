@@ -73,6 +73,17 @@ public class AssetOwnershipReceiptJpaEntity {
         this.verifiedAt = verifiedAt;
     }
 
+    public void recordReverification(String updatedDigest, Instant reverifiedAt) {
+        if (updatedDigest == null || updatedDigest.isBlank()) {
+            throw new IllegalArgumentException("updatedDigest must not be blank");
+        }
+        if (reverifiedAt == null) {
+            throw new IllegalArgumentException("reverifiedAt must not be null");
+        }
+        this.receiptDigest = updatedDigest;
+        this.verifiedAt = reverifiedAt;
+    }
+
     public String getReceiptId() {
         return receiptId;
     }

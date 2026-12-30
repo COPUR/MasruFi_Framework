@@ -1088,13 +1088,14 @@ public class MurabahaJourneyService {
                 MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
                 AgentMandate mandate = mandateRepository.findById(financingCase.getMandateId())
                     .orElseThrow(() -> new MandateViolationException("Mandate not found: " + financingCase.getMandateId()));
-                boolean authorizedCaller = Objects.equals(actorId, financingCase.getCustomerId())
-                    || Objects.equals(actorId, mandate.getAgentId());
+                boolean isCustomer = Objects.equals(actorId, financingCase.getCustomerId());
+                boolean authorizedCaller = isCustomer || Objects.equals(actorId, mandate.getAgentId());
                 if (!authorizedCaller) {
                     throw new MandateViolationException(
                         "Caller is not authorized to verify asset ownership for case: " + caseId
                     );
                 }
+                String actorType = isCustomer ? "CUSTOMER" : "AGENT";
 
                 Instant now = clock.instant();
                 MurabahaFinancingCase.AssetOwnershipVerificationReceipt receipt;
@@ -1112,7 +1113,7 @@ public class MurabahaJourneyService {
                         caseId,
                         financingCase.getMandateId(),
                         actorId,
-                        "AGENT",
+                        actorType,
                         "VERIFY_PRE_SALE_ASSET_OWNERSHIP",
                         "DENIED",
                         financingCase.getShariaRuleVersion(),
@@ -1122,11 +1123,37 @@ public class MurabahaJourneyService {
                     throw ex;
                 }
 
-                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
                 String receiptId = "own-" + UUID.randomUUID().toString().substring(0, 12);
                 if (assetOwnershipReceiptRepository != null) {
-                    AssetOwnershipReceiptJpaEntity entity = assetOwnershipReceiptRepository.findByCaseId(caseId)
-                        .orElseGet(() -> new AssetOwnershipReceiptJpaEntity(
+                    AssetOwnershipReceiptJpaEntity existing = assetOwnershipReceiptRepository.findByCaseId(caseId)
+                        .orElse(null);
+                    if (existing != null) {
+                        boolean sameEvidence = Objects.equals(existing.getSupplierRef(), receipt.supplierRef())
+                            && Objects.equals(existing.getAcquisitionRef(), receipt.acquisitionRef())
+                            && Objects.equals(existing.getOwnershipEvidenceRef(), receipt.ownershipEvidenceRef())
+                            && Objects.equals(existing.getShariaRuleVersion(), receipt.shariaRuleVersion());
+                        if (!sameEvidence) {
+                            emitAuditEvent(
+                                caseId,
+                                financingCase.getMandateId(),
+                                actorId,
+                                actorType,
+                                "VERIFY_PRE_SALE_ASSET_OWNERSHIP",
+                                "DENIED",
+                                financingCase.getShariaRuleVersion(),
+                                fapiInteractionId,
+                                validTraceparent
+                            );
+                            throw new MurabahaStateConflictException(
+                                "asset_ownership_receipt_conflict",
+                                "Verified pre-sale asset ownership receipt already recorded with conflicting evidence for case: " + caseId
+                            );
+                        }
+                        receiptId = existing.getReceiptId();
+                        existing.recordReverification(receipt.receiptDigest(), now);
+                        assetOwnershipReceiptRepository.saveAndFlush(existing);
+                    } else {
+                        AssetOwnershipReceiptJpaEntity created = new AssetOwnershipReceiptJpaEntity(
                             receiptId,
                             caseId,
                             receipt.supplierRef(),
@@ -1136,9 +1163,11 @@ public class MurabahaJourneyService {
                             receipt.shariaRuleVersion(),
                             receipt.receiptDigest(),
                             now
-                        ));
-                    assetOwnershipReceiptRepository.saveAndFlush(entity);
+                        );
+                        assetOwnershipReceiptRepository.saveAndFlush(created);
+                    }
                 }
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
 
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("receiptId", receiptId);
@@ -1163,7 +1192,7 @@ public class MurabahaJourneyService {
                     caseId,
                     savedCase.getMandateId(),
                     actorId,
-                    "AGENT",
+                    actorType,
                     "VERIFY_PRE_SALE_ASSET_OWNERSHIP",
                     "ALLOWED",
                     savedCase.getShariaRuleVersion(),

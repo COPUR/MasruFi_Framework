@@ -663,6 +663,11 @@ public class MurabahaFinancingCase {
                 "Sharia rule version '" + shariaRuleVersion + "' is not APPROVED"
             );
         }
+        if (verifiedAt.isBefore(ruleSet.effectiveFrom())) {
+            throw new ShariaComplianceException(
+                "Sharia rule version '" + shariaRuleVersion + "' is not yet effective"
+            );
+        }
 
         String trimmedAcq = acquisitionRef.trim();
         String trimmedEvidence = ownershipEvidenceRef.trim();

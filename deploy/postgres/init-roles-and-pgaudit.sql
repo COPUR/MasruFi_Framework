@@ -9,7 +9,8 @@ BEGIN
     ELSE
         ALTER ROLE masrufi_app_dml WITH NOSUPERUSER NOBYPASSRLS;
     END IF;
+    IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'pgaudit') THEN
+        CREATE EXTENSION IF NOT EXISTS pgaudit;
+    END IF;
 END
 $$;
-
-CREATE EXTENSION IF NOT EXISTS pgaudit;

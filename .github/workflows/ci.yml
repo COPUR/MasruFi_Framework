@@ -38,10 +38,10 @@ jobs:
           java-version: '25'
           distribution: 'temurin'
 
-      - name: Set up Gradle 9.2.1
+      - name: Set up Gradle 9.9.4
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
-          gradle-version: '9.2.1'
+          gradle-version: '9.9.4'
 
       - name: Run Gradle test, JaCoCo report & coverage gate
         run: gradle clean check --no-daemon
@@ -58,8 +58,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Clean stale gitleaks temp file
+        run: rm -f /tmp/gitleaks.tmp
+
       - name: Run Gitleaks
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: false
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
