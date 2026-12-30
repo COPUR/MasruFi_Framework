@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.masrufi.framework.application.audit.AuditService;
 import com.masrufi.framework.application.audit.SecurityAuditLogRecord;
+import com.masrufi.framework.application.service.IdempotencyConflictException;
 import com.masrufi.framework.contracts.MurabahaContractCompatibilityValidator;
 import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
 import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
@@ -12,6 +13,7 @@ import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseStatus;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaFinancingCase;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaStateConflictException;
 import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleCatalog;
+import com.masrufi.framework.domain.murabaha.journey.ShariaComplianceException;
 import com.masrufi.framework.infrastructure.persistence.murabaha.OutboxEventJpaEntity;
 import com.masrufi.framework.infrastructure.persistence.murabaha.OutboxEventSpringDataRepository;
 import com.masrufi.framework.infrastructure.persistence.murabaha.ProfitRateDisclosureJpaEntity;
@@ -313,6 +315,100 @@ class MurabahaProfitRateDisclosureAuditTrailIntegrationTest {
         assertThat(signedAudit).hasSize(1);
         assertThat(signedAudit.get(0).outcome()).isEqualTo(AuditService.OUTCOME_DENIED);
         assertThat(signedAudit.get(0).metadataJson()).contains("price_locked_after_signature");
+    }
+
+    @Test
+    void recordsDurableDeniedAuditOnShariaRejectionEnforcesIdempotencyConflictAndBoundedScope() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String unapprovedRuleCaseId = "CASE-MSF74-SHARIA-" + suffix;
+        String validCaseId = "CASE-MSF74-VALID-" + suffix;
+        String secondCaseId = "CASE-MSF74-OTHER-" + suffix;
+        String mandateId = "MND-MSF74-" + suffix;
+        // 56 chars: fits customer_id VARCHAR(64) while "msf:profit-disc:" + customerId (72 chars) triggers hashed scope
+        String longCustomerId = "CUST-MSF74-" + UUID.randomUUID() + "-" + suffix;
+
+        mandateRepository.save(new AgentMandate(
+            mandateId,
+            "AGENT-74",
+            longCustomerId,
+            Set.of("msf:murabaha:request", "msf:murabaha:screen", "msf:murabaha:contract"),
+            20_000_000L,
+            50_000_000L,
+            "AED",
+            Set.of("VEHICLE"),
+            MANDATE_EXPIRY
+        ));
+
+        MurabahaFinancingCase unapprovedRuleCase = MurabahaFinancingCase.rehydrate(
+            unapprovedRuleCaseId,
+            mandateId,
+            longCustomerId,
+            "VEHICLE",
+            "Sedan",
+            "SUP-74",
+            10_000_000L,
+            800_000L,
+            "AED",
+            12,
+            "SB-MUR-UNAPPROVED-DRAFT",
+            MurabahaCaseStatus.SHARIA_APPROVED,
+            List.of("Draft"),
+            null,
+            null,
+            null,
+            null,
+            false,
+            List.of(),
+            0L
+        );
+        unapprovedRuleCase.recordFinancierAssetOwnership(
+            true,
+            "ACQ-74",
+            "OWN-74",
+            Instant.parse("2026-01-01T09:00:00Z")
+        );
+        unapprovedRuleCase.prepareContract("ACQ-74");
+        caseRepository.save(unapprovedRuleCase);
+        caseRepository.save(preparedCase(validCaseId, mandateId, longCustomerId));
+        caseRepository.save(preparedCase(secondCaseId, mandateId, longCustomerId));
+
+        // ShariaComplianceException rolls back business write but commits durable DENIED audit trail
+        assertThatThrownBy(() -> journeyService.discloseProfitRate(
+            "idem-sharia-deny-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            longCustomerId,
+            unapprovedRuleCaseId
+        )).isInstanceOf(ShariaComplianceException.class);
+        assertThat(disclosureRepository.findByCaseId(unapprovedRuleCaseId)).isEmpty();
+        List<SecurityAuditLogRecord> shariaAudit = journeyService.getProfitRateDisclosureAuditTrail(
+            unapprovedRuleCaseId, "sharia-auditor-74", true
+        );
+        assertThat(shariaAudit).hasSize(1);
+        assertThat(shariaAudit.get(0).outcome()).isEqualTo(AuditService.OUTCOME_DENIED);
+        assertThat(shariaAudit.get(0).metadataJson()).contains("sharia_compliance_rejected");
+
+        // Long actorId persists within VARCHAR(64) scope and rejects cross-case idempotency key reuse
+        String sharedKey = "idem-shared-msf74-" + suffix;
+        MurabahaJourneyService.ProfitRateDisclosureResult first = journeyService.discloseProfitRate(
+            sharedKey,
+            UUID.randomUUID().toString(),
+            null,
+            longCustomerId,
+            validCaseId
+        );
+        assertThat(first.caseId()).isEqualTo(validCaseId);
+        assertThat(MurabahaJourneyService.profitRateDisclosureIdempotencyScope(longCustomerId).length())
+            .isLessThanOrEqualTo(64);
+
+        assertThatThrownBy(() -> journeyService.discloseProfitRate(
+            sharedKey,
+            UUID.randomUUID().toString(),
+            null,
+            longCustomerId,
+            secondCaseId
+        )).isInstanceOf(IdempotencyConflictException.class);
+        assertThat(disclosureRepository.findByCaseId(secondCaseId)).isEmpty();
     }
 
     private MurabahaFinancingCase preparedCase(String caseId, String mandateId, String customerId) {

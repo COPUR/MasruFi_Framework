@@ -1096,7 +1096,7 @@ public class MurabahaJourneyService {
             killSwitchService.assertAgentAllowed(actorId);
         }
         String fp = IdempotencyStore.fingerprint(
-            "profit-rate-disclosure:" + actorId + "|" + caseId
+            "profit-rate-disclosure:" + actorId.trim() + "|" + (caseId == null ? "" : caseId.trim())
         );
         return idempotencyStore.executeScoped(
             idempotencyScope,
@@ -1275,7 +1275,7 @@ public class MurabahaJourneyService {
         String fapiInteractionId,
         String traceparent
     ) {
-        if (auditService == null || !observabilityProperties.isEnabled()) {
+        if (!observabilityProperties.isEnabled()) {
             return;
         }
         boolean redact = observabilityProperties.isRedactSecrets();
@@ -1283,6 +1283,19 @@ public class MurabahaJourneyService {
         String safeRuleVersion = redact ? SecretRedactor.redact(shariaRuleVersion) : shariaRuleVersion;
         String safeFapiId = redact ? SecretRedactor.redact(fapiInteractionId) : fapiInteractionId;
         String safeReason = redact ? SecretRedactor.redact(reason) : reason;
+
+        if (observationRegistry != null) {
+            Observation.createNotStarted("msf.murabaha.journey", observationRegistry)
+                .lowCardinalityKeyValue("decision.stage", "DISCLOSE_PROFIT_RATE")
+                .lowCardinalityKeyValue("outcome", AuditService.OUTCOME_DENIED)
+                .highCardinalityKeyValue("agent.id", safeActorId == null ? "" : safeActorId)
+                .highCardinalityKeyValue("mandate.id", mandateId == null ? "" : mandateId)
+                .highCardinalityKeyValue("traceparent", traceparent == null ? "" : traceparent)
+                .observe(() -> {});
+        }
+        if (auditService == null) {
+            return;
+        }
 
         Map<String, Object> traceAttributes = new LinkedHashMap<>();
         traceAttributes.put("agent.id", safeActorId);

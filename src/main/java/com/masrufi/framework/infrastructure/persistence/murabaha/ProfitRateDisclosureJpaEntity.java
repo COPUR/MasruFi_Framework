@@ -1,7 +1,9 @@
 package com.masrufi.framework.infrastructure.persistence.murabaha;
 
+import com.masrufi.framework.infrastructure.persistence.audit.ComplianceAuditEntityListener;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EntityListeners;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
@@ -11,6 +13,7 @@ import java.time.Instant;
  * Immutable pre-acceptance Murabaha profit-rate disclosure with @Version optimistic locking (MSF-42).
  */
 @Entity
+@EntityListeners(ComplianceAuditEntityListener.class)
 @Table(name = "msf_murabaha_profit_rate_disclosures")
 public class ProfitRateDisclosureJpaEntity {
 
