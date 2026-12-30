@@ -15,6 +15,8 @@ import com.masrufi.framework.domain.murabaha.journey.MurabahaStateConflictExcept
 import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleCatalog;
 import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleSet;
 import com.masrufi.framework.domain.murabaha.journey.ShariaComplianceException;
+import com.masrufi.framework.infrastructure.persistence.murabaha.PaymentReceiptJpaEntity;
+import com.masrufi.framework.infrastructure.persistence.murabaha.PaymentReceiptSpringDataRepository;
 import com.masrufi.framework.domain.murabaha.journey.ShariaScreeningResult;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.observation.Observation;
@@ -67,6 +69,12 @@ public class MurabahaJourneyService {
     private final AuditService auditService;
     private final MurabahaObservabilityProperties observabilityProperties;
     private final ObservationRegistry observationRegistry;
+    private PaymentReceiptSpringDataRepository paymentReceiptRepository;
+
+    @Autowired(required = false)
+    public void setPaymentReceiptRepository(PaymentReceiptSpringDataRepository paymentReceiptRepository) {
+        this.paymentReceiptRepository = paymentReceiptRepository;
+    }
 
     @Autowired
     public MurabahaJourneyService(
@@ -1052,6 +1060,128 @@ public class MurabahaJourneyService {
             }
         );
     }
+
+    @Transactional
+    public RepaymentReceiptResult generateRepaymentReceipt(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String actorId,
+        String caseId,
+        int installmentNumber,
+        String paymentId
+    ) {
+        String validTraceparent = resolveTraceparent(traceparent);
+        if (killSwitchService != null) {
+            killSwitchService.assertAgentAllowed(actorId);
+        }
+        String fp = IdempotencyStore.fingerprint(
+            "receipt:" + actorId + "|" + caseId + "|" + installmentNumber + "|" + paymentId
+        );
+        return idempotencyStore.executeScoped(
+            "murabaha:receipt:" + actorId,
+            idempotencyKey,
+            fp,
+            RepaymentReceiptResult.class,
+            () -> {
+                MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
+                AgentMandate mandate = mandateRepository.findById(financingCase.getMandateId())
+                    .orElseThrow(() -> new MandateViolationException("Mandate not found: " + financingCase.getMandateId()));
+                assertAuthorizedCustomerOrSigner(financingCase, mandate, actorId, "generate repayment receipt");
+
+                Instant now = clock.instant();
+                MurabahaFinancingCase.RepaymentReceiptBreakdown breakdown =
+                    financingCase.generateRepaymentReceipt(installmentNumber, paymentId, now);
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
+                String generatedReceiptId = "rcpt-" + UUID.randomUUID().toString().substring(0, 12);
+                String resolvedReceiptId = generatedReceiptId;
+
+                if (paymentReceiptRepository != null) {
+                    PaymentReceiptJpaEntity receiptEntity = paymentReceiptRepository
+                        .findByCaseIdAndInstallmentNumber(caseId, installmentNumber)
+                        .map(existing -> {
+                            existing.recordReissue(now);
+                            return existing;
+                        })
+                        .orElseGet(() -> new PaymentReceiptJpaEntity(
+                            generatedReceiptId,
+                            caseId,
+                            breakdown.paymentId(),
+                            installmentNumber,
+                            breakdown.totalPaidMinor(),
+                            breakdown.principalAllocatedMinor(),
+                            breakdown.profitAllocatedMinor(),
+                            breakdown.charityDonationMinor(),
+                            breakdown.currency(),
+                            now
+                        ));
+                    PaymentReceiptJpaEntity savedReceipt = paymentReceiptRepository.saveAndFlush(receiptEntity);
+                    resolvedReceiptId = savedReceipt.getReceiptId();
+                }
+
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("receiptId", resolvedReceiptId);
+                payload.put("caseId", caseId);
+                payload.put("mandateId", savedCase.getMandateId());
+                payload.put("paymentId", breakdown.paymentId());
+                payload.put("installmentNumber", installmentNumber);
+                payload.put("totalPaidMinor", breakdown.totalPaidMinor());
+                payload.put("principalAllocatedMinor", breakdown.principalAllocatedMinor());
+                payload.put("profitAllocatedMinor", breakdown.profitAllocatedMinor());
+                payload.put("charityDonationMinor", breakdown.charityDonationMinor());
+                payload.put("interestAccruedMinor", 0L);
+                payload.put("currency", breakdown.currency());
+                payload.put("issuedAt", now.toString());
+
+                emitConfirmedEvent(
+                    "evt.msf.murabaha.receipt-generated.v1",
+                    caseId,
+                    savedCase.getMandateId(),
+                    validTraceparent,
+                    payload
+                );
+                emitAuditEvent(
+                    caseId,
+                    savedCase.getMandateId(),
+                    actorId,
+                    "CUSTOMER",
+                    "GENERATE_REPAYMENT_RECEIPT",
+                    "ALLOWED",
+                    savedCase.getShariaRuleVersion(),
+                    fapiInteractionId,
+                    validTraceparent
+                );
+
+                return new RepaymentReceiptResult(
+                    resolvedReceiptId,
+                    caseId,
+                    breakdown.paymentId(),
+                    installmentNumber,
+                    breakdown.totalPaidMinor(),
+                    breakdown.principalAllocatedMinor(),
+                    breakdown.profitAllocatedMinor(),
+                    breakdown.charityDonationMinor(),
+                    0L,
+                    breakdown.currency(),
+                    now
+                );
+            }
+        );
+    }
+
+    public record RepaymentReceiptResult(
+        String receiptId,
+        String caseId,
+        String paymentId,
+        int installmentNumber,
+        long totalPaidMinor,
+        long principalAllocatedMinor,
+        long profitAllocatedMinor,
+        long charityDonationMinor,
+        long interestAccruedMinor,
+        String currency,
+        Instant issuedAt
+    ) {}
 
     @Transactional
     public EarlySettlementResult settleEarly(
