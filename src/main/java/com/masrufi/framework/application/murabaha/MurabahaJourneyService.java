@@ -1085,13 +1085,14 @@ public class MurabahaJourneyService {
                 MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
                 AgentMandate mandate = mandateRepository.findById(financingCase.getMandateId())
                     .orElseThrow(() -> new MandateViolationException("Mandate not found: " + financingCase.getMandateId()));
-                boolean authorizedCaller = Objects.equals(actorId, financingCase.getCustomerId())
-                    || Objects.equals(actorId, mandate.getAgentId());
+                boolean isCustomer = Objects.equals(actorId, financingCase.getCustomerId());
+                boolean authorizedCaller = isCustomer || Objects.equals(actorId, mandate.getAgentId());
                 if (!authorizedCaller) {
                     throw new MandateViolationException(
                         "Caller is not authorized to disclose profit rate for case: " + caseId
                     );
                 }
+                String actorType = isCustomer ? "CUSTOMER" : "AGENT";
 
                 Instant now = clock.instant();
                 MurabahaFinancingCase.ProfitRateDisclosure disclosure;
@@ -1102,7 +1103,7 @@ public class MurabahaJourneyService {
                         caseId,
                         financingCase.getMandateId(),
                         actorId,
-                        "CUSTOMER",
+                        actorType,
                         "DISCLOSE_PROFIT_RATE",
                         "DENIED",
                         financingCase.getShariaRuleVersion(),
@@ -1112,11 +1113,33 @@ public class MurabahaJourneyService {
                     throw ex;
                 }
 
-                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
                 String disclosureId = "disc-" + UUID.randomUUID().toString().substring(0, 12);
                 if (profitRateDisclosureRepository != null) {
-                    ProfitRateDisclosureJpaEntity entity = profitRateDisclosureRepository.findByCaseId(caseId)
-                        .orElseGet(() -> new ProfitRateDisclosureJpaEntity(
+                    ProfitRateDisclosureJpaEntity existing = profitRateDisclosureRepository.findByCaseId(caseId)
+                        .orElse(null);
+                    if (existing != null) {
+                        if (!Objects.equals(existing.getDisclosureDigest(), disclosure.disclosureDigest())) {
+                            emitAuditEvent(
+                                caseId,
+                                financingCase.getMandateId(),
+                                actorId,
+                                actorType,
+                                "DISCLOSE_PROFIT_RATE",
+                                "DENIED",
+                                financingCase.getShariaRuleVersion(),
+                                fapiInteractionId,
+                                validTraceparent
+                            );
+                            throw new MurabahaStateConflictException(
+                                "profit_rate_disclosure_immutable",
+                                "Murabaha profit-rate disclosure is immutable once recorded for case: " + caseId
+                            );
+                        }
+                        disclosureId = existing.getDisclosureId();
+                        existing.recordReaffirmation(now);
+                        profitRateDisclosureRepository.saveAndFlush(existing);
+                    } else {
+                        ProfitRateDisclosureJpaEntity created = new ProfitRateDisclosureJpaEntity(
                             disclosureId,
                             caseId,
                             disclosure.costPriceMinor(),
@@ -1128,9 +1151,11 @@ public class MurabahaJourneyService {
                             disclosure.assetOwnershipVerified(),
                             disclosure.disclosureDigest(),
                             now
-                        ));
-                    profitRateDisclosureRepository.saveAndFlush(entity);
+                        );
+                        profitRateDisclosureRepository.saveAndFlush(created);
+                    }
                 }
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
 
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("disclosureId", disclosureId);
@@ -1143,6 +1168,8 @@ public class MurabahaJourneyService {
                 payload.put("currency", disclosure.currency());
                 payload.put("shariaRuleVersion", disclosure.shariaRuleVersion());
                 payload.put("assetOwnershipVerified", disclosure.assetOwnershipVerified());
+                payload.put("immutableBeforeAcceptance", disclosure.immutableBeforeAcceptance());
+                payload.put("interestAccruedMinor", 0L);
                 payload.put("disclosureDigest", disclosure.disclosureDigest());
                 payload.put("disclosedAt", now.toString());
 
@@ -1157,7 +1184,7 @@ public class MurabahaJourneyService {
                     caseId,
                     savedCase.getMandateId(),
                     actorId,
-                    "CUSTOMER",
+                    actorType,
                     "DISCLOSE_PROFIT_RATE",
                     "ALLOWED",
                     savedCase.getShariaRuleVersion(),

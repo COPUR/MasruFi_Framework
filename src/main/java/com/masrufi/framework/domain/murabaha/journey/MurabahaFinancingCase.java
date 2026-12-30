@@ -631,6 +631,13 @@ public class MurabahaFinancingCase {
 
         assertPreSignatureMarkupAmendable();
 
+        if (status == MurabahaCaseStatus.REQUESTED) {
+            throw new MurabahaStateConflictException(
+                "sharia_approval_required",
+                "Sharia screening must be APPROVED before profit-rate disclosure"
+            );
+        }
+
         if (requireAssetOwnership && !this.financierAssetOwned) {
             throw new MurabahaStateConflictException(
                 "asset_ownership_required",
@@ -647,6 +654,11 @@ public class MurabahaFinancingCase {
                 "Sharia rule version '" + shariaRuleVersion + "' is not APPROVED"
             );
         }
+        if (disclosedAt.isBefore(ruleSet.effectiveFrom())) {
+            throw new ShariaComplianceException(
+                "Sharia rule version '" + shariaRuleVersion + "' is not yet effective"
+            );
+        }
         if (!ruleSet.requireFixedNonCompoundingPrice()) {
             throw new ShariaComplianceException(
                 "Sharia rule version '" + shariaRuleVersion + "' must require fixed non-compounding price"
@@ -658,11 +670,11 @@ public class MurabahaFinancingCase {
             throw new ShariaComplianceException("Inconsistent Murabaha total sale price invariant");
         }
 
-        long profitRateBps = BigInteger.valueOf(markupMinor)
-            .multiply(BigInteger.valueOf(10_000L))
-            .divide(BigInteger.valueOf(costPriceMinor))
-            .longValueExact();
-        if (profitRateBps > ruleSet.maxMarkupBps()) {
+        BigInteger scaledMarkup = BigInteger.valueOf(markupMinor).multiply(BigInteger.valueOf(10_000L));
+        BigInteger costBig = BigInteger.valueOf(costPriceMinor);
+        long profitRateBps = scaledMarkup.divide(costBig).longValueExact();
+        BigInteger maxAllowedScaled = costBig.multiply(BigInteger.valueOf(ruleSet.maxMarkupBps()));
+        if (scaledMarkup.compareTo(maxAllowedScaled) > 0) {
             throw new ShariaComplianceException(
                 "Profit rate " + profitRateBps + " bps exceeds Sharia board cap " + ruleSet.maxMarkupBps() + " bps"
             );

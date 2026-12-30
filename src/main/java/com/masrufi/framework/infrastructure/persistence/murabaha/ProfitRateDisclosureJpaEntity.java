@@ -80,6 +80,13 @@ public class ProfitRateDisclosureJpaEntity {
         this.disclosedAt = disclosedAt;
     }
 
+    public void recordReaffirmation(Instant reaffirmedAt) {
+        if (reaffirmedAt == null) {
+            throw new IllegalArgumentException("reaffirmedAt must not be null");
+        }
+        this.disclosedAt = reaffirmedAt;
+    }
+
     public String getDisclosureId() {
         return disclosureId;
     }
