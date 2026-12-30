@@ -1093,13 +1093,18 @@ public class MurabahaJourneyService {
                 MurabahaFinancingCase.RepaymentReceiptBreakdown breakdown =
                     financingCase.generateRepaymentReceipt(installmentNumber, paymentId, now);
                 MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
-                String receiptId = "rcpt-" + UUID.randomUUID().toString().substring(0, 12);
+                String generatedReceiptId = "rcpt-" + UUID.randomUUID().toString().substring(0, 12);
+                String resolvedReceiptId = generatedReceiptId;
 
                 if (paymentReceiptRepository != null) {
                     PaymentReceiptJpaEntity receiptEntity = paymentReceiptRepository
                         .findByCaseIdAndInstallmentNumber(caseId, installmentNumber)
+                        .map(existing -> {
+                            existing.recordReissue(now);
+                            return existing;
+                        })
                         .orElseGet(() -> new PaymentReceiptJpaEntity(
-                            receiptId,
+                            generatedReceiptId,
                             caseId,
                             breakdown.paymentId(),
                             installmentNumber,
@@ -1110,11 +1115,12 @@ public class MurabahaJourneyService {
                             breakdown.currency(),
                             now
                         ));
-                    paymentReceiptRepository.saveAndFlush(receiptEntity);
+                    PaymentReceiptJpaEntity savedReceipt = paymentReceiptRepository.saveAndFlush(receiptEntity);
+                    resolvedReceiptId = savedReceipt.getReceiptId();
                 }
 
                 Map<String, Object> payload = new LinkedHashMap<>();
-                payload.put("receiptId", receiptId);
+                payload.put("receiptId", resolvedReceiptId);
                 payload.put("caseId", caseId);
                 payload.put("mandateId", savedCase.getMandateId());
                 payload.put("paymentId", breakdown.paymentId());
@@ -1147,7 +1153,7 @@ public class MurabahaJourneyService {
                 );
 
                 return new RepaymentReceiptResult(
-                    receiptId,
+                    resolvedReceiptId,
                     caseId,
                     breakdown.paymentId(),
                     installmentNumber,

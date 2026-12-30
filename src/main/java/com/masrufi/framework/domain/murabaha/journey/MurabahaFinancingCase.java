@@ -1,5 +1,6 @@
 package com.masrufi.framework.domain.murabaha.journey;
 
+import java.math.BigInteger;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -636,7 +637,10 @@ public class MurabahaFinancingCase {
             );
         }
         long totalPaid = inst.amountMinor();
-        long profitAllocated = Math.multiplyExact(totalPaid, markupMinor) / totalSaleMinor;
+        long profitAllocated = BigInteger.valueOf(totalPaid)
+            .multiply(BigInteger.valueOf(markupMinor))
+            .divide(BigInteger.valueOf(totalSaleMinor))
+            .longValueExact();
         long principalAllocated = Math.subtractExact(totalPaid, profitAllocated);
         return new RepaymentReceiptBreakdown(
             resolvedPaymentId,

@@ -1,9 +1,10 @@
-@UC-MSF-07 @MSF-FS-07 @MSF-F08 @MSF-40
+@msf @UC-MSF-07 @MSF-GATE
 Feature: Murabaha repayment receipt generation with itemized principal and profit allocation
   As a murabaha customer
   I want a repayment receipt with itemized principal and profit allocation breakdown
   So that every instalment payment is transparently accounted for with optimistic locking and atomic outbox emission
 
+  @p0 @regression @mvp-v0.5
   Scenario: Generating a repayment receipt itemizes principal and profit allocation and emits outbox event
     Given a signed Murabaha case with cost price 100000.00 AED, contracted profit 8000.00 AED, and 4 monthly instalments
     And instalment 1 has been paid

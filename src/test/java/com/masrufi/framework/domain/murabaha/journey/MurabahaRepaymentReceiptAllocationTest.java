@@ -64,12 +64,35 @@ class MurabahaRepaymentReceiptAllocationTest {
     }
 
     @Test
-    void rejectsReceiptGenerationForUnpaidInstallment() {
+    void rejectsReceiptGenerationForUnpaidOutOfRangeOrBlankPaymentId() {
         MurabahaFinancingCase financingCase = signedActiveCase(10_000_000L, 800_000L, 4);
         Instant now = Instant.parse("2026-02-01T12:00:00Z");
 
         assertThatThrownBy(() -> financingCase.generateRepaymentReceipt(1, "pay-unpaid", now))
             .isInstanceOf(MurabahaStateConflictException.class);
+        assertThatThrownBy(() -> financingCase.generateRepaymentReceipt(0, "pay-oob", now))
+            .isInstanceOf(MurabahaStateConflictException.class);
+        assertThatThrownBy(() -> financingCase.generateRepaymentReceipt(5, "pay-oob", now))
+            .isInstanceOf(MurabahaStateConflictException.class);
+        assertThatThrownBy(() -> financingCase.generateRepaymentReceipt(1, "   ", now))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void handlesLargeInstitutionalAmountsWithoutOverflowAndPreservesCharitySegregation() {
+        // 1,000,000,000.00 AED principal + 80,000,000.00 AED profit across 4 installments -> avoids long*long overflow
+        MurabahaFinancingCase largeCase = signedActiveCase(100_000_000_000L, 8_000_000_000L, 4);
+        Instant paidAt = Instant.parse("2026-02-15T12:00:00Z");
+        largeCase.payInstallment(1, 10, paidAt);
+
+        MurabahaFinancingCase.RepaymentReceiptBreakdown receipt =
+            largeCase.generateRepaymentReceipt(1, "pay-large-1", paidAt);
+
+        assertThat(receipt.totalPaidMinor()).isEqualTo(27_000_000_000L);
+        assertThat(receipt.principalAllocatedMinor()).isEqualTo(25_000_000_000L);
+        assertThat(receipt.profitAllocatedMinor()).isEqualTo(2_000_000_000L);
+        assertThat(receipt.charityDonationMinor()).isGreaterThan(0L);
+        assertThat(receipt.interestAccruedMinor()).isEqualTo(0L);
     }
 
     @Test

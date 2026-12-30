@@ -79,6 +79,13 @@ public class PaymentReceiptJpaEntity {
         this.issuedAt = issuedAt;
     }
 
+    public void recordReissue(Instant reissuedAt) {
+        if (reissuedAt == null) {
+            throw new IllegalArgumentException("reissuedAt must not be null");
+        }
+        this.issuedAt = reissuedAt;
+    }
+
     public String getReceiptId() {
         return receiptId;
     }
