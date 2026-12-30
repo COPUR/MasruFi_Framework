@@ -1,7 +1,9 @@
 package com.masrufi.framework.application.murabaha;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.masrufi.framework.contracts.MurabahaContractCompatibilityValidator;
 import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseStatus;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaFinancingCase;
@@ -9,6 +11,7 @@ import com.masrufi.framework.infrastructure.persistence.murabaha.OutboxEventJpaE
 import com.masrufi.framework.infrastructure.persistence.murabaha.OutboxEventSpringDataRepository;
 import com.masrufi.framework.infrastructure.persistence.murabaha.PaymentScheduleJpaEntity;
 import com.masrufi.framework.infrastructure.persistence.murabaha.PaymentScheduleSpringDataRepository;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -17,6 +20,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 
 @SpringBootTest
 class MurabahaScheduleRegenerationOutboxIntegrationTest {
@@ -37,7 +41,7 @@ class MurabahaScheduleRegenerationOutboxIntegrationTest {
     private OutboxEventSpringDataRepository outboxRepository;
 
     @Test
-    void partialPaymentPersistsScheduleWithOptimisticLockingAndEmitsOutboxEventAtomically() {
+    void partialPaymentPersistsScheduleWithOptimisticLockingAndEmitsOutboxEventAtomically() throws Exception {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         String caseId = "CASE-MSF39-" + suffix;
         String mandateId = "MND-MSF39-" + suffix;
@@ -81,9 +85,10 @@ class MurabahaScheduleRegenerationOutboxIntegrationTest {
         financingCase.generateSchedule(LocalDate.of(2026, 2, 1));
         caseRepository.save(financingCase);
 
+        String idemKey1 = "idem-msf39-" + suffix;
         MurabahaJourneyService.ScheduleRegenerationResult result =
             journeyService.regenerateScheduleAfterPartialPayment(
-                "idem-msf39-" + suffix,
+                idemKey1,
                 UUID.randomUUID().toString(),
                 null,
                 customerId,
@@ -96,16 +101,84 @@ class MurabahaScheduleRegenerationOutboxIntegrationTest {
         assertThat(result.outstandingBalanceMinor()).isEqualTo(9_600_000L);
         assertThat(result.remainingInstallmentCount()).isEqualTo(3);
 
+        // Idempotent retry returns cached outcome without emitting a duplicate outbox event
+        MurabahaJourneyService.ScheduleRegenerationResult retry =
+            journeyService.regenerateScheduleAfterPartialPayment(
+                idemKey1,
+                UUID.randomUUID().toString(),
+                null,
+                customerId,
+                caseId,
+                1,
+                1_200_000L
+            );
+        assertThat(retry.outstandingBalanceMinor()).isEqualTo(9_600_000L);
+
         PaymentScheduleJpaEntity persistedSchedule = paymentScheduleRepository.findByCaseId(caseId).orElseThrow();
+        assertThat(persistedSchedule.getScheduleId()).isEqualTo("sched-" + caseId);
+        assertThat(persistedSchedule.getCaseId()).isEqualTo(caseId);
+        assertThat(persistedSchedule.getTotalSaleMinor()).isEqualTo(10_800_000L);
         assertThat(persistedSchedule.getMarkupMinor()).isEqualTo(800_000L);
         assertThat(persistedSchedule.getOutstandingBalanceMinor()).isEqualTo(9_600_000L);
-        assertThat(persistedSchedule.getVersion()).isGreaterThanOrEqualTo(0L);
+        assertThat(persistedSchedule.getInstallmentsJson()).contains("PARTIALLY_PAID");
+        assertThat(persistedSchedule.getUpdatedAt()).isNotNull();
+        long versionAfterFirst = persistedSchedule.getVersion();
+        assertThat(versionAfterFirst).isEqualTo(0L);
+
+        // Second partial payment updates existing schedule row and bumps @Version
+        MurabahaJourneyService.ScheduleRegenerationResult secondResult =
+            journeyService.regenerateScheduleAfterPartialPayment(
+                "idem-msf39-second-" + suffix,
+                UUID.randomUUID().toString(),
+                null,
+                customerId,
+                caseId,
+                2,
+                1_600_000L
+            );
+        assertThat(secondResult.totalContractedProfitMinor()).isEqualTo(800_000L);
+        assertThat(secondResult.outstandingBalanceMinor()).isEqualTo(8_000_000L);
+        assertThat(secondResult.remainingInstallmentCount()).isEqualTo(2);
+
+        PaymentScheduleJpaEntity updatedSchedule = paymentScheduleRepository.findByCaseId(caseId).orElseThrow();
+        assertThat(updatedSchedule.getVersion()).isEqualTo(versionAfterFirst + 1L);
+        assertThat(updatedSchedule.getOutstandingBalanceMinor()).isEqualTo(8_000_000L);
+
+        // Optimistic locking conflict check: flushing stale copy throws ObjectOptimisticLockingFailureException
+        PaymentScheduleJpaEntity staleCopyA = paymentScheduleRepository.findByCaseId(caseId).orElseThrow();
+        PaymentScheduleJpaEntity staleCopyB = paymentScheduleRepository.findByCaseId(caseId).orElseThrow();
+        staleCopyA.updateSchedule(10_800_000L, 800_000L, 7_900_000L, staleCopyA.getInstallmentsJson(), Instant.now());
+        paymentScheduleRepository.saveAndFlush(staleCopyA);
+        staleCopyB.updateSchedule(10_800_000L, 800_000L, 7_800_000L, staleCopyB.getInstallmentsJson(), Instant.now());
+        assertThatThrownBy(() -> paymentScheduleRepository.saveAndFlush(staleCopyB))
+            .isInstanceOf(ObjectOptimisticLockingFailureException.class);
 
         List<OutboxEventJpaEntity> events = outboxRepository.findAll().stream()
             .filter(e -> caseId.equals(e.getPartitionKey())
                 && "evt.msf.murabaha.schedule-regenerated.v1".equals(e.getCeType()))
             .toList();
-        assertThat(events).hasSize(1);
+        assertThat(events).hasSize(2);
         assertThat(events.get(0).getPayloadJson()).contains("9600000");
+        assertThat(events.get(1).getPayloadJson()).contains("8000000");
+
+        // Validate live outbox events strictly against AsyncAPI 3.0 contract
+        MurabahaContractCompatibilityValidator validator = new MurabahaContractCompatibilityValidator();
+        List<MurabahaContractCompatibilityValidator.EventEnvelope> envelopes = events.stream()
+            .map(e -> new MurabahaContractCompatibilityValidator.EventEnvelope(
+                e.getTopic(),
+                e.getCeId(),
+                e.getCeType(),
+                e.getCeSpecVersion(),
+                e.getCeSource(),
+                e.getCeTime().toString(),
+                e.getTraceparent(),
+                e.getMandateId(),
+                e.getPayloadJson()
+            ))
+            .toList();
+        assertThat(validator.validateAsyncApiEvents(
+            Path.of("docs/contracts/asyncapi/msf-murabaha-events-v1.yaml"),
+            envelopes
+        )).isEmpty();
     }
 }

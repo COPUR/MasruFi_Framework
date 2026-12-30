@@ -1,9 +1,10 @@
-@UC-MSF-07 @MSF-FS-07 @MSF-F08 @MSF-39
+@msf @UC-MSF-07 @MSF-GATE
 Feature: Murabaha schedule regeneration after partial instalment payment with transactional outbox
   As a murabaha customer
   I want a partial instalment payment to regenerate remaining monthly instalments without altering total contracted profit
   So that the schedule stays Sharia-compliant, concurrency-safe via optimistic locking, and atomically published to the outbox
 
+  @p0 @regression @mvp-v0.5
   Scenario: Partial instalment payment regenerates remaining schedule without altering total contracted profit
     Given a signed Murabaha case with cost price 100000.00 AED, contracted profit 8000.00 AED, and 4 monthly instalments
     When a partial payment of 12000.00 AED is applied to instalment 1
