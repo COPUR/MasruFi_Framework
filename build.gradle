@@ -1,17 +1,24 @@
 plugins {
     id 'java'
     id 'jacoco'
-    id 'org.springframework.boot' version '3.4.3'
+    id 'org.springframework.boot' version '3.5.16'
     id 'io.spring.dependency-management' version '1.1.7'
 }
 
 group = 'com.masrufi.framework'
 version = '1.0-SNAPSHOT'
 
+ext['tomcat.version'] = '10.1.63'
+ext['netty.version'] = '4.1.142.Final'
+
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(21)
+        languageVersion = JavaLanguageVersion.of(25)
     }
+}
+
+jacoco {
+    toolVersion = '0.8.14'
 }
 
 tasks.withType(JavaCompile).configureEach {
