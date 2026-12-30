@@ -1,0 +1,323 @@
+package com.masrufi.framework.application.murabaha;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.masrufi.framework.application.service.IdempotencyConflictException;
+import com.masrufi.framework.contracts.MurabahaContractCompatibilityValidator;
+import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
+import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
+import com.masrufi.framework.domain.murabaha.journey.MurabahaFinancingCase;
+import com.masrufi.framework.domain.murabaha.journey.MurabahaStateConflictException;
+import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleCatalog;
+import com.masrufi.framework.infrastructure.persistence.murabaha.AssetOwnershipReceiptJpaEntity;
+import com.masrufi.framework.infrastructure.persistence.murabaha.AssetOwnershipReceiptSpringDataRepository;
+import com.masrufi.framework.infrastructure.persistence.murabaha.OutboxEventJpaEntity;
+import com.masrufi.framework.infrastructure.persistence.murabaha.OutboxEventSpringDataRepository;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
+
+@SpringBootTest
+class MurabahaAssetOwnershipIdempotencyIntegrationTest {
+
+    private static final Instant MANDATE_EXPIRY = Instant.parse("2028-12-31T00:00:00Z");
+
+    @Autowired
+    private MurabahaJourneyService journeyService;
+
+    @Autowired
+    private AgentMandateRepositoryPort mandateRepository;
+
+    @Autowired
+    private MurabahaCaseRepositoryPort caseRepository;
+
+    @Autowired
+    private ShariaBoardRuleCatalog ruleCatalog;
+
+    @Autowired
+    private AssetOwnershipReceiptSpringDataRepository receiptRepository;
+
+    @Autowired
+    private OutboxEventSpringDataRepository outboxRepository;
+
+    @Test
+    void enforcesIdempotentReplayConflictDetectionBoundedScopeOptimisticLockingAndAsyncApi() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String caseIdA = "CASE-MSF72-A-" + suffix;
+        String caseIdB = "CASE-MSF72-B-" + suffix;
+        String mandateId = "MND-MSF72-" + suffix;
+        String customerId = "CUST-MSF72-" + suffix;
+        // Deliberately > 50 chars so raw prefix+actorId would exceed VARCHAR(64) without bounded hashing
+        String longAgentId = "AGENT-MSF72-INSTITUTIONAL-" + UUID.randomUUID();
+        String acqRef = "ACQ-MSF72-" + suffix;
+        String evidenceRef = "RCPT-OWN-MSF72-" + suffix;
+
+        mandateRepository.save(new AgentMandate(
+            mandateId,
+            longAgentId,
+            customerId,
+            Set.of("msf:murabaha:request", "msf:murabaha:schedule"),
+            20_000_000L,
+            50_000_000L,
+            "AED",
+            Set.of("VEHICLE"),
+            MANDATE_EXPIRY
+        ));
+
+        caseRepository.save(shariaApprovedCase(caseIdA, mandateId, customerId));
+        caseRepository.save(shariaApprovedCase(caseIdB, mandateId, customerId));
+
+        String sharedKey = "idem-msf72-" + suffix;
+        MurabahaJourneyService.AssetOwnershipVerificationResult first =
+            journeyService.verifyPreSaleAssetOwnership(
+                sharedKey,
+                UUID.randomUUID().toString(),
+                null,
+                longAgentId,
+                caseIdA,
+                "SUP-MSF72",
+                acqRef,
+                evidenceRef
+            );
+
+        assertThat(first.verified()).isTrue();
+        assertThat(first.supplierRef()).isEqualTo("SUP-MSF72");
+        assertThat(first.receiptDigest()).hasSize(64);
+
+        // 1. Exact & whitespace-normalized idempotent replay returns cached receipt with zero duplicate outbox events
+        MurabahaJourneyService.AssetOwnershipVerificationResult replay =
+            journeyService.verifyPreSaleAssetOwnership(
+                sharedKey,
+                UUID.randomUUID().toString(),
+                null,
+                longAgentId,
+                caseIdA,
+                " SUP-MSF72 ",
+                " " + acqRef + " ",
+                " " + evidenceRef + " "
+            );
+        assertThat(replay.receiptId()).isEqualTo(first.receiptId());
+        assertThat(replay.receiptDigest()).isEqualTo(first.receiptDigest());
+        assertThat(replay.verifiedAt()).isEqualTo(first.verifiedAt());
+
+        // 2. Reusing the same idempotency key for a different case or evidence payload fails closed (409)
+        assertThatThrownBy(() -> journeyService.verifyPreSaleAssetOwnership(
+            sharedKey,
+            UUID.randomUUID().toString(),
+            null,
+            longAgentId,
+            caseIdB,
+            "SUP-MSF72",
+            acqRef,
+            evidenceRef
+        )).isInstanceOf(IdempotencyConflictException.class);
+        assertThat(receiptRepository.findByCaseId(caseIdB)).isEmpty();
+
+        assertThatThrownBy(() -> journeyService.verifyPreSaleAssetOwnership(
+            sharedKey,
+            UUID.randomUUID().toString(),
+            null,
+            longAgentId,
+            caseIdA,
+            "SUP-MSF72",
+            acqRef,
+            "OTHER-RCPT-" + suffix
+        )).isInstanceOf(IdempotencyConflictException.class);
+
+        // 3. Blank idempotency key or blank actor fails closed
+        assertThatThrownBy(() -> journeyService.verifyPreSaleAssetOwnership(
+            "   ",
+            UUID.randomUUID().toString(),
+            null,
+            longAgentId,
+            caseIdA,
+            "SUP-MSF72",
+            acqRef,
+            evidenceRef
+        )).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> journeyService.verifyPreSaleAssetOwnership(
+            "idem-blank-actor-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            " ",
+            caseIdA,
+            "SUP-MSF72",
+            acqRef,
+            evidenceRef
+        )).isInstanceOf(IllegalArgumentException.class);
+
+        // 4. Verify all persisted AssetOwnershipReceiptJpaEntity getters
+        AssetOwnershipReceiptJpaEntity persisted = receiptRepository.findByCaseId(caseIdA).orElseThrow();
+        assertThat(persisted.getReceiptId()).isEqualTo(first.receiptId());
+        assertThat(persisted.getCaseId()).isEqualTo(caseIdA);
+        assertThat(persisted.getSupplierRef()).isEqualTo("SUP-MSF72");
+        assertThat(persisted.getAcquisitionRef()).isEqualTo(acqRef);
+        assertThat(persisted.getOwnershipEvidenceRef()).isEqualTo(evidenceRef);
+        assertThat(persisted.isVerified()).isTrue();
+        assertThat(persisted.getShariaRuleVersion()).isEqualTo("SB-MUR-2026.1");
+        assertThat(persisted.getReceiptDigest()).isEqualTo(first.receiptDigest());
+        assertThat(persisted.getVerifiedAt()).isNotNull();
+        assertThat(persisted.getVersion()).isEqualTo(0L);
+
+        // 5. Matching reverification under a new idempotency key by customer preserves receiptId,
+        // bumps @Version, and audits actorType=CUSTOMER
+        MurabahaJourneyService.AssetOwnershipVerificationResult reverified =
+            journeyService.verifyPreSaleAssetOwnership(
+                "idem-msf72-reverify-" + suffix,
+                UUID.randomUUID().toString(),
+                null,
+                customerId,
+                caseIdA,
+                "SUP-MSF72",
+                acqRef,
+                evidenceRef
+            );
+        assertThat(reverified.receiptId()).isEqualTo(first.receiptId());
+        AssetOwnershipReceiptJpaEntity updated = receiptRepository.findByCaseId(caseIdA).orElseThrow();
+        assertThat(updated.getVersion()).isEqualTo(1L);
+
+        // 6. Reject invalid reverification args and enforce live JPA @Version optimistic locking conflict
+        assertThatThrownBy(() -> updated.recordReverification(" ", Instant.now()))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> updated.recordReverification(first.receiptDigest(), null))
+            .isInstanceOf(IllegalArgumentException.class);
+        AssetOwnershipReceiptJpaEntity staleA = receiptRepository.findByCaseId(caseIdA).orElseThrow();
+        AssetOwnershipReceiptJpaEntity staleB = receiptRepository.findByCaseId(caseIdA).orElseThrow();
+        staleA.recordReverification(first.receiptDigest(), Instant.now().plusSeconds(10));
+        receiptRepository.saveAndFlush(staleA);
+        staleB.recordReverification(first.receiptDigest(), Instant.now().plusSeconds(20));
+        assertThatThrownBy(() -> receiptRepository.saveAndFlush(staleB))
+            .isInstanceOf(ObjectOptimisticLockingFailureException.class);
+
+        // 7. Conflicting evidence under a new key fails closed without overwriting persisted receipt
+        assertThatThrownBy(() -> journeyService.verifyPreSaleAssetOwnership(
+            "idem-msf72-conflict-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            longAgentId,
+            caseIdA,
+            "SUP-MSF72",
+            acqRef,
+            "DIFFERENT-EVIDENCE-" + suffix
+        ))
+            .isInstanceOf(MurabahaStateConflictException.class)
+            .hasMessageContaining("conflicting evidence");
+        assertThat(receiptRepository.findByCaseId(caseIdA).orElseThrow().getOwnershipEvidenceRef())
+            .isEqualTo(evidenceRef);
+
+        // 8. Validate exact outbox event count (2 total: initial + reverification; 0 from replay) & AsyncAPI 3.0
+        List<OutboxEventJpaEntity> events = outboxRepository.findAll().stream()
+            .filter(e -> caseIdA.equals(e.getPartitionKey())
+                && "evt.msf.murabaha.asset-ownership-verified.v1".equals(e.getCeType()))
+            .toList();
+        assertThat(events).hasSize(2);
+        assertThat(events.get(0).getPayloadJson()).contains(first.receiptId()).contains(evidenceRef);
+        assertThat(events.get(1).getPayloadJson()).contains(first.receiptId());
+
+        List<OutboxEventJpaEntity> auditEvents = outboxRepository.findAll().stream()
+            .filter(e -> caseIdA.equals(e.getPartitionKey())
+                && "evt.msf.murabaha.audit.v1".equals(e.getCeType())
+                && e.getPayloadJson().contains("VERIFY_PRE_SALE_ASSET_OWNERSHIP"))
+            .toList();
+        assertThat(auditEvents).hasSize(2);
+        assertThat(auditEvents.stream().anyMatch(e -> e.getPayloadJson().contains("\"actorType\":\"AGENT\""))).isTrue();
+        assertThat(auditEvents.stream().anyMatch(e -> e.getPayloadJson().contains("\"actorType\":\"CUSTOMER\""))).isTrue();
+
+        List<OutboxEventJpaEntity> allContractEvents = new ArrayList<>(events);
+        allContractEvents.addAll(auditEvents);
+        MurabahaContractCompatibilityValidator validator = new MurabahaContractCompatibilityValidator();
+        List<MurabahaContractCompatibilityValidator.EventEnvelope> envelopes = allContractEvents.stream()
+            .map(e -> new MurabahaContractCompatibilityValidator.EventEnvelope(
+                e.getTopic(),
+                e.getCeId(),
+                e.getCeType(),
+                e.getCeSpecVersion(),
+                e.getCeSource(),
+                e.getCeTime().toString(),
+                e.getTraceparent(),
+                e.getMandateId(),
+                e.getPayloadJson()
+            ))
+            .toList();
+        assertThat(validator.validateAsyncApiEvents(
+            Path.of("docs/contracts/asyncapi/msf-murabaha-events-v1.yaml"),
+            envelopes
+        )).isEmpty();
+    }
+
+    @Test
+    void rejectsMissingOwnershipReceiptAndUnauthorizedCallerFailClosedWithZeroStateCorruption() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String caseId = "CASE-MSF72-FAIL-" + suffix;
+        String mandateId = "MND-MSF72-FAIL-" + suffix;
+        String customerId = "CUST-MSF72-FAIL-" + suffix;
+
+        mandateRepository.save(new AgentMandate(
+            mandateId,
+            "AGENT-72",
+            customerId,
+            Set.of("msf:murabaha:request"),
+            20_000_000L,
+            50_000_000L,
+            "AED",
+            Set.of("VEHICLE"),
+            MANDATE_EXPIRY
+        ));
+        caseRepository.save(shariaApprovedCase(caseId, mandateId, customerId));
+
+        assertThatThrownBy(() -> journeyService.verifyPreSaleAssetOwnership(
+            "idem-msf72-unauth-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            "INTRUDER-72",
+            caseId,
+            "SUP-MSF72",
+            "ACQ-MSF72-" + suffix,
+            "RCPT-MSF72-" + suffix
+        )).isInstanceOf(MandateViolationException.class);
+
+        assertThatThrownBy(() -> journeyService.verifyPreSaleAssetOwnership(
+            "idem-msf72-fail-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            "AGENT-72",
+            caseId,
+            "SUP-MSF72",
+            "ACQ-MSF72-" + suffix,
+            ""
+        )).isInstanceOf(MurabahaStateConflictException.class);
+
+        assertThat(receiptRepository.findByCaseId(caseId)).isEmpty();
+        assertThat(caseRepository.findById(caseId).orElseThrow().isFinancierAssetOwned()).isFalse();
+        assertThat(outboxRepository.findAll().stream()
+            .filter(e -> caseId.equals(e.getPartitionKey())
+                && "evt.msf.murabaha.asset-ownership-verified.v1".equals(e.getCeType()))
+            .count()).isZero();
+    }
+
+    private MurabahaFinancingCase shariaApprovedCase(String caseId, String mandateId, String customerId) {
+        MurabahaFinancingCase financingCase = MurabahaFinancingCase.request(
+            caseId,
+            mandateId,
+            customerId,
+            "VEHICLE",
+            "Electric Fleet Van",
+            "SUP-MSF72",
+            10_000_000L,
+            800_000L,
+            "AED",
+            12,
+            "SB-MUR-2026.1"
+        );
+        financingCase.screen(ruleCatalog, true, true, Instant.parse("2026-02-01T08:00:00Z"));
+        return financingCase;
+    }
+}
