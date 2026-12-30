@@ -15,6 +15,8 @@ import com.masrufi.framework.domain.murabaha.journey.MurabahaStateConflictExcept
 import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleCatalog;
 import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleSet;
 import com.masrufi.framework.domain.murabaha.journey.ShariaComplianceException;
+import com.masrufi.framework.infrastructure.persistence.murabaha.AssetOwnershipReceiptJpaEntity;
+import com.masrufi.framework.infrastructure.persistence.murabaha.AssetOwnershipReceiptSpringDataRepository;
 import com.masrufi.framework.domain.murabaha.journey.ShariaScreeningResult;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.observation.Observation;
@@ -67,6 +69,12 @@ public class MurabahaJourneyService {
     private final AuditService auditService;
     private final MurabahaObservabilityProperties observabilityProperties;
     private final ObservationRegistry observationRegistry;
+    private AssetOwnershipReceiptSpringDataRepository assetOwnershipReceiptRepository;
+
+    @Autowired(required = false)
+    public void setAssetOwnershipReceiptRepository(AssetOwnershipReceiptSpringDataRepository assetOwnershipReceiptRepository) {
+        this.assetOwnershipReceiptRepository = assetOwnershipReceiptRepository;
+    }
 
     @Autowired
     public MurabahaJourneyService(
@@ -1052,6 +1060,172 @@ public class MurabahaJourneyService {
             }
         );
     }
+
+    @Transactional
+    public AssetOwnershipVerificationResult verifyPreSaleAssetOwnership(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String actorId,
+        String caseId,
+        String supplierRef,
+        String acquisitionRef,
+        String ownershipEvidenceRef
+    ) {
+        String validTraceparent = resolveTraceparent(traceparent);
+        if (killSwitchService != null) {
+            killSwitchService.assertAgentAllowed(actorId);
+        }
+        String fp = IdempotencyStore.fingerprint(
+            "asset-ownership-verify:" + actorId + "|" + caseId + "|" + supplierRef + "|" + acquisitionRef + "|" + ownershipEvidenceRef
+        );
+        return idempotencyStore.executeScoped(
+            "murabaha:asset-ownership-verify:" + actorId,
+            idempotencyKey,
+            fp,
+            AssetOwnershipVerificationResult.class,
+            () -> {
+                MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
+                AgentMandate mandate = mandateRepository.findById(financingCase.getMandateId())
+                    .orElseThrow(() -> new MandateViolationException("Mandate not found: " + financingCase.getMandateId()));
+                boolean isCustomer = Objects.equals(actorId, financingCase.getCustomerId());
+                boolean authorizedCaller = isCustomer || Objects.equals(actorId, mandate.getAgentId());
+                if (!authorizedCaller) {
+                    throw new MandateViolationException(
+                        "Caller is not authorized to verify asset ownership for case: " + caseId
+                    );
+                }
+                String actorType = isCustomer ? "CUSTOMER" : "AGENT";
+
+                Instant now = clock.instant();
+                MurabahaFinancingCase.AssetOwnershipVerificationReceipt receipt;
+                try {
+                    receipt = financingCase.verifyPreSaleAssetOwnership(
+                        ruleCatalog,
+                        supplierRef,
+                        acquisitionRef,
+                        ownershipEvidenceRef,
+                        now
+                    );
+                    financingCase.assertVerifiedOwnershipReceiptForSale();
+                } catch (MurabahaStateConflictException | ShariaComplianceException ex) {
+                    emitAuditEvent(
+                        caseId,
+                        financingCase.getMandateId(),
+                        actorId,
+                        actorType,
+                        "VERIFY_PRE_SALE_ASSET_OWNERSHIP",
+                        "DENIED",
+                        financingCase.getShariaRuleVersion(),
+                        fapiInteractionId,
+                        validTraceparent
+                    );
+                    throw ex;
+                }
+
+                String receiptId = "own-" + UUID.randomUUID().toString().substring(0, 12);
+                if (assetOwnershipReceiptRepository != null) {
+                    AssetOwnershipReceiptJpaEntity existing = assetOwnershipReceiptRepository.findByCaseId(caseId)
+                        .orElse(null);
+                    if (existing != null) {
+                        boolean sameEvidence = Objects.equals(existing.getSupplierRef(), receipt.supplierRef())
+                            && Objects.equals(existing.getAcquisitionRef(), receipt.acquisitionRef())
+                            && Objects.equals(existing.getOwnershipEvidenceRef(), receipt.ownershipEvidenceRef())
+                            && Objects.equals(existing.getShariaRuleVersion(), receipt.shariaRuleVersion());
+                        if (!sameEvidence) {
+                            emitAuditEvent(
+                                caseId,
+                                financingCase.getMandateId(),
+                                actorId,
+                                actorType,
+                                "VERIFY_PRE_SALE_ASSET_OWNERSHIP",
+                                "DENIED",
+                                financingCase.getShariaRuleVersion(),
+                                fapiInteractionId,
+                                validTraceparent
+                            );
+                            throw new MurabahaStateConflictException(
+                                "asset_ownership_receipt_conflict",
+                                "Verified pre-sale asset ownership receipt already recorded with conflicting evidence for case: " + caseId
+                            );
+                        }
+                        receiptId = existing.getReceiptId();
+                        existing.recordReverification(receipt.receiptDigest(), now);
+                        assetOwnershipReceiptRepository.saveAndFlush(existing);
+                    } else {
+                        AssetOwnershipReceiptJpaEntity created = new AssetOwnershipReceiptJpaEntity(
+                            receiptId,
+                            caseId,
+                            receipt.supplierRef(),
+                            receipt.acquisitionRef(),
+                            receipt.ownershipEvidenceRef(),
+                            receipt.verified(),
+                            receipt.shariaRuleVersion(),
+                            receipt.receiptDigest(),
+                            now
+                        );
+                        assetOwnershipReceiptRepository.saveAndFlush(created);
+                    }
+                }
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
+
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("receiptId", receiptId);
+                payload.put("caseId", caseId);
+                payload.put("mandateId", savedCase.getMandateId());
+                payload.put("supplierRef", receipt.supplierRef());
+                payload.put("acquisitionRef", receipt.acquisitionRef());
+                payload.put("ownershipEvidenceRef", receipt.ownershipEvidenceRef());
+                payload.put("verified", receipt.verified());
+                payload.put("shariaRuleVersion", receipt.shariaRuleVersion());
+                payload.put("receiptDigest", receipt.receiptDigest());
+                payload.put("verifiedAt", now.toString());
+
+                emitConfirmedEvent(
+                    "evt.msf.murabaha.asset-ownership-verified.v1",
+                    caseId,
+                    savedCase.getMandateId(),
+                    validTraceparent,
+                    payload
+                );
+                emitAuditEvent(
+                    caseId,
+                    savedCase.getMandateId(),
+                    actorId,
+                    actorType,
+                    "VERIFY_PRE_SALE_ASSET_OWNERSHIP",
+                    "ALLOWED",
+                    savedCase.getShariaRuleVersion(),
+                    fapiInteractionId,
+                    validTraceparent
+                );
+
+                return new AssetOwnershipVerificationResult(
+                    receiptId,
+                    caseId,
+                    receipt.supplierRef(),
+                    receipt.acquisitionRef(),
+                    receipt.ownershipEvidenceRef(),
+                    receipt.verified(),
+                    receipt.shariaRuleVersion(),
+                    receipt.receiptDigest(),
+                    now
+                );
+            }
+        );
+    }
+
+    public record AssetOwnershipVerificationResult(
+        String receiptId,
+        String caseId,
+        String supplierRef,
+        String acquisitionRef,
+        String ownershipEvidenceRef,
+        boolean verified,
+        String shariaRuleVersion,
+        String receiptDigest,
+        Instant verifiedAt
+    ) {}
 
     @Transactional
     public EarlySettlementResult settleEarly(
