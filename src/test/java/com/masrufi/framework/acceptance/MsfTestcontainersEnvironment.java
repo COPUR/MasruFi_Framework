@@ -31,7 +31,7 @@ public final class MsfTestcontainersEnvironment {
     private static final String POSTGRES_DIGEST_IMAGE =
         "postgres@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0";
     private static final String KAFKA_DIGEST_IMAGE =
-        "apache/kafka@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837";
+        "apache/kafka@sha256:bff074a5d0051dbc0bbbcd25b045bb1fe84833ec0d3c7c965d1797dd289ec88f";
     private static final String REDIS_DIGEST_IMAGE =
         "redis@sha256:d146f83b1e0f02fc27c26a50cee39338c736674c5959db84363e6ae3cd9e02d2";
 
@@ -50,7 +50,9 @@ public final class MsfTestcontainersEnvironment {
         DockerImageName.parse(KAFKA_DIGEST_IMAGE).asCompatibleSubstituteFor("apache/kafka")
     )
         .withNetwork(NETWORK)
-        .withNetworkAliases("msf-kafka");
+        .withNetworkAliases("msf-kafka")
+        .withEnv("KAFKA_HEAP_OPTS", "-Xmx384m -Xms256m")
+        .withStartupTimeout(Duration.ofSeconds(180));
 
     @SuppressWarnings("resource")
     private static final GenericContainer<?> REDIS = new GenericContainer<>(
