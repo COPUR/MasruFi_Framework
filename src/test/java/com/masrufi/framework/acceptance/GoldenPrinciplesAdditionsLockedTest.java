@@ -95,6 +95,38 @@ class GoldenPrinciplesAdditionsLockedTest {
                 .contains("finally");
     }
 
+    @Test
+    void ruleK8s01DistrolessRuntimeAndHardenedKubernetesManifestsApply() throws IOException {
+        Path root = Path.of("").toAbsolutePath();
+        String dockerfile = readIfPresent(root.resolve("Dockerfile"));
+        assertThat(dockerfile)
+                .as("RULE-K8S-01: Dockerfile runtime stage must use digest-pinned distroless Java 25 nonroot")
+                .contains("gcr.io/distroless/java25-debian13:nonroot@sha256:")
+                .contains("USER nonroot:nonroot");
+
+        String k8sYaml = concatMatching(root.resolve("docs/deployment/kubernetes"), ".yaml");
+        String serviceYaml = readIfPresent(root.resolve("docs/deployment/kubernetes/service.yaml"));
+        assertThat(k8sYaml)
+                .as("RULE-K8S-01: K8s manifests must target masrufi-framework with restricted Pod Security and no legacy PSP/ServiceMonitor")
+                .contains("name: masrufi-framework")
+                .contains("pod-security.kubernetes.io/enforce: restricted")
+                .contains("automountServiceAccountToken: false")
+                .contains("readOnlyRootFilesystem: true")
+                .contains("postgres:17.11-alpine@sha256:")
+                .contains("redis:8.6.9-alpine@sha256:")
+                .contains("sleep:")
+                .contains("DATABASE_USERNAME")
+                .contains("DATABASE_PASSWORD")
+                .doesNotContain("PodSecurityPolicy")
+                .doesNotContain("monitoring.coreos.com/v1")
+                .doesNotContain("loan-management-system")
+                .doesNotContain("kubernetes.io/arch: amd64")
+                .doesNotContain("-XX:+UseBiasedLocking");
+        assertThat(serviceYaml)
+                .as("RULE-K8S-01: Public Ingress must not expose /actuator endpoints")
+                .doesNotContain("path: /actuator");
+    }
+
     private static String readIfPresent(Path path) throws IOException {
         return Files.isRegularFile(path) ? Files.readString(path, StandardCharsets.UTF_8) : "";
     }

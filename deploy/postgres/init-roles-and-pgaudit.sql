@@ -12,4 +12,12 @@ BEGIN
 END
 $$;
 
-CREATE EXTENSION IF NOT EXISTS pgaudit;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'pgaudit') THEN
+        CREATE EXTENSION IF NOT EXISTS pgaudit;
+    ELSE
+        RAISE NOTICE 'pgaudit extension unavailable in minimal local image; JPA ComplianceAuditEntityListener active';
+    END IF;
+END
+$$;

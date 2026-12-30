@@ -88,6 +88,17 @@ public class GoldenPrinciplesAdditionsSteps {
         assertThat(dockerfile).contains("gcr.io/distroless/java25-debian13:nonroot@sha256:");
         assertThat(filterSrc).contains("X-Tenant-Id").contains("finally").contains("SecurityContextHolder.clearContext()");
 
+        String k8sDeployment = Files.readString(repoRoot.resolve("docs/deployment/kubernetes/deployment.yaml"), StandardCharsets.UTF_8);
+        String k8sNamespace = Files.readString(repoRoot.resolve("docs/deployment/kubernetes/namespace.yaml"), StandardCharsets.UTF_8);
+        assertThat(k8sDeployment)
+            .contains("postgres:17.11-alpine@sha256:")
+            .contains("redis:8.6.9-alpine@sha256:")
+            .contains("automountServiceAccountToken: false")
+            .doesNotContain("kubernetes.io/arch: amd64");
+        assertThat(k8sNamespace)
+            .contains("pod-security.kubernetes.io/enforce: restricted")
+            .doesNotContain("PodSecurityPolicy");
+
         EntityListeners listeners = MurabahaFinancingCaseJpaEntity.class.getAnnotation(EntityListeners.class);
         assertThat(listeners).isNotNull();
         assertThat(List.of(listeners.value())).contains(ComplianceAuditEntityListener.class);
