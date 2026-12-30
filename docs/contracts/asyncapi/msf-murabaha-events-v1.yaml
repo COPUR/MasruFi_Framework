@@ -28,6 +28,8 @@ channels:
         $ref: "#/components/messages/MurabahaContractSignedEvent"
       murabahaScheduleGenerated:
         $ref: "#/components/messages/MurabahaScheduleGeneratedEvent"
+      murabahaScheduleRegenerated:
+        $ref: "#/components/messages/MurabahaScheduleRegeneratedEvent"
       murabahaInstallmentPaid:
         $ref: "#/components/messages/MurabahaInstallmentPaidEvent"
       murabahaCaseSettled:
@@ -47,6 +49,7 @@ operations:
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaMarkupAmended"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaContractSigned"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaScheduleGenerated"
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaScheduleRegenerated"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaInstallmentPaid"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaCaseSettled"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaAuditDecision"
@@ -77,6 +80,7 @@ components:
             - evt.msf.murabaha.markup-amended.v1
             - evt.msf.murabaha.contract-signed.v1
             - evt.msf.murabaha.schedule-generated.v1
+            - evt.msf.murabaha.schedule-regenerated.v1
             - evt.msf.murabaha.instalment-paid.v1
             - evt.msf.murabaha.case-settled.v1
             - evt.msf.murabaha.audit.v1
@@ -301,6 +305,51 @@ components:
         firstDueDate:
           type: string
           format: date
+    MurabahaScheduleRegeneratedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - caseId
+        - mandateId
+        - installmentNumber
+        - partialAmountPaidMinor
+        - totalContractedProfitMinor
+        - totalSaleMinor
+        - outstandingBalanceMinor
+        - remainingInstallmentCount
+        - currency
+        - regeneratedAt
+      properties:
+        caseId:
+          type: string
+          minLength: 1
+        mandateId:
+          type: string
+          minLength: 1
+        installmentNumber:
+          type: integer
+          minimum: 1
+        partialAmountPaidMinor:
+          type: integer
+          minimum: 1
+        totalContractedProfitMinor:
+          type: integer
+          minimum: 0
+        totalSaleMinor:
+          type: integer
+          minimum: 1
+        outstandingBalanceMinor:
+          type: integer
+          minimum: 0
+        remainingInstallmentCount:
+          type: integer
+          minimum: 1
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        regeneratedAt:
+          type: string
+          format: date-time
     MurabahaInstallmentPaidPayload:
       type: object
       additionalProperties: false
@@ -481,6 +530,13 @@ components:
         $ref: "#/components/schemas/CloudEventsHeaders"
       payload:
         $ref: "#/components/schemas/MurabahaScheduleGeneratedPayload"
+    MurabahaScheduleRegeneratedEvent:
+      name: evt.msf.murabaha.schedule-regenerated.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/MurabahaScheduleRegeneratedPayload"
     MurabahaInstallmentPaidEvent:
       name: evt.msf.murabaha.instalment-paid.v1
       contentType: application/json
