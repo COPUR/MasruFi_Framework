@@ -305,6 +305,42 @@ public class AuditService {
         );
     }
 
+    /**
+     * Persists a denied Sharia/domain decision audit record in an independent transaction
+     * so regulatory audit trails survive rollback of the rejected business transaction (MSF-73).
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public SecurityAuditLogRecord recordDeniedJourneyAuditTrace(
+        String eventType,
+        String entityId,
+        String actorId,
+        String fapiInteractionId,
+        String traceparent,
+        String detailSummary,
+        Map<String, Object> extraFields
+    ) {
+        return persistAuditRecord(
+            eventType,
+            entityId,
+            actorId,
+            null,
+            fapiInteractionId,
+            null,
+            traceparent,
+            OUTCOME_DENIED,
+            detailSummary,
+            extraFields
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public List<SecurityAuditLogRecord> findAuditTrailForEntity(String entityId) {
+        if (entityId == null || entityId.isBlank()) {
+            return List.of();
+        }
+        return auditLogRepository.findByEntityId(entityId.trim());
+    }
+
     @Transactional
     public SecurityAuditLogRecord recordUnifiedAudit(
         String ceType,
