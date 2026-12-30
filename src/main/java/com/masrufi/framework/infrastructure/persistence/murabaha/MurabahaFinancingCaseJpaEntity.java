@@ -1,8 +1,10 @@
 package com.masrufi.framework.infrastructure.persistence.murabaha;
 
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseStatus;
+import com.masrufi.framework.infrastructure.persistence.audit.ComplianceAuditEntityListener;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EntityListeners;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
@@ -15,6 +17,7 @@ import java.time.Instant;
 import org.springframework.data.domain.Persistable;
 
 @Entity
+@EntityListeners(ComplianceAuditEntityListener.class)
 @Table(name = "msf_murabaha_cases")
 public class MurabahaFinancingCaseJpaEntity implements Persistable<String> {
 
