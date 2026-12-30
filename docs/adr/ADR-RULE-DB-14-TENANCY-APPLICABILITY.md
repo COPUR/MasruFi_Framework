@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-27
-- **Card**: MSF-38, MSF-60, MSF-61, MSF-62
+- **Card**: MSF-38, MSF-60, MSF-61, MSF-62, MSF-63
 - **Rules**: `RULE-DB-14` (source alias `RULE-MT-08`), `RULE-SEC-11`, `RULE-DB-07` addendum, `RULE-SEC-10`, `RULE-K8S-01`
 
 ## Context
