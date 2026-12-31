@@ -51,84 +51,99 @@ public class Fapi2AuthenticationFilter extends OncePerRequestFilter {
         HttpServletResponse response,
         FilterChain filterChain
     ) throws ServletException, IOException {
-        String authHeader = request.getHeader("Authorization");
-        String dpopHeader = request.getHeader("DPoP");
-        String fapiId = request.getHeader("X-FAPI-Interaction-ID");
-
-        String token = extractAccessToken(authHeader);
-        if (token == null) {
-            writeProblem(
-                response,
-                HttpStatus.UNAUTHORIZED,
-                "missing_bearer_token",
-                "Unauthorized",
-                "Missing or invalid Bearer/DPoP Authorization header",
-                request.getRequestURI(),
-                fapiId
-            );
-            return;
-        }
-        if (dpopHeader == null || dpopHeader.isBlank()) {
-            writeProblem(
-                response,
-                HttpStatus.UNAUTHORIZED,
-                "invalid_dpop_proof",
-                "Unauthorized",
-                "Missing DPoP proof header",
-                request.getRequestURI(),
-                fapiId
-            );
-            return;
-        }
-
-        VerifiedAccessToken accessToken;
         try {
-            accessToken = verifier.verifyBearerJwt(token);
-        } catch (IllegalArgumentException ex) {
-            SecurityContextHolder.clearContext();
-            writeProblem(
-                response,
-                HttpStatus.UNAUTHORIZED,
-                "invalid_bearer_token",
-                "Unauthorized",
-                ex.getMessage(),
-                request.getRequestURI(),
-                fapiId
-            );
-            return;
-        }
+            String authHeader = request.getHeader("Authorization");
+            String dpopHeader = request.getHeader("DPoP");
+            String fapiId = request.getHeader("X-FAPI-Interaction-ID");
+            String tenantIdHeader = request.getHeader("X-Tenant-Id");
 
-        String canonicalRequestUri = resolveCanonicalRequestUri(request);
-        try {
-            verifier.verifyDpopProof(dpopHeader, request.getMethod(), canonicalRequestUri, accessToken);
-        } catch (IllegalArgumentException ex) {
-            SecurityContextHolder.clearContext();
-            writeProblem(
-                response,
-                HttpStatus.UNAUTHORIZED,
-                "invalid_dpop_proof",
-                "Unauthorized",
-                ex.getMessage(),
-                request.getRequestURI(),
-                fapiId
-            );
-            return;
-        }
+            if (tenantIdHeader != null) {
+                SecurityContextHolder.clearContext();
+                writeProblem(
+                    response,
+                    HttpStatus.FORBIDDEN,
+                    "unsolicited_tenant_header",
+                    "Forbidden",
+                    "Unsolicited or malformed X-Tenant-Id header is not permitted in single-institution mode",
+                    request.getRequestURI(),
+                    fapiId
+                );
+                return;
+            }
 
-        if (!isValidUuid(fapiId)) {
-            writeProblem(
-                response,
-                HttpStatus.BAD_REQUEST,
-                "invalid_fapi_interaction_id",
-                "Bad Request",
-                "X-FAPI-Interaction-ID header must be a valid UUID",
-                request.getRequestURI(),
-                fapiId
-            );
-            return;
-        }
+            String token = extractAccessToken(authHeader);
+            if (token == null) {
+                writeProblem(
+                    response,
+                    HttpStatus.UNAUTHORIZED,
+                    "missing_bearer_token",
+                    "Unauthorized",
+                    "Missing or invalid Bearer/DPoP Authorization header",
+                    request.getRequestURI(),
+                    fapiId
+                );
+                return;
+            }
+            if (dpopHeader == null || dpopHeader.isBlank()) {
+                writeProblem(
+                    response,
+                    HttpStatus.UNAUTHORIZED,
+                    "invalid_dpop_proof",
+                    "Unauthorized",
+                    "Missing DPoP proof header",
+                    request.getRequestURI(),
+                    fapiId
+                );
+                return;
+            }
 
-        try {
+            VerifiedAccessToken accessToken;
+            try {
+                accessToken = verifier.verifyBearerJwt(token);
+            } catch (IllegalArgumentException ex) {
+                SecurityContextHolder.clearContext();
+                writeProblem(
+                    response,
+                    HttpStatus.UNAUTHORIZED,
+                    "invalid_bearer_token",
+                    "Unauthorized",
+                    ex.getMessage(),
+                    request.getRequestURI(),
+                    fapiId
+                );
+                return;
+            }
+
+            String canonicalRequestUri = resolveCanonicalRequestUri(request);
+            try {
+                verifier.verifyDpopProof(dpopHeader, request.getMethod(), canonicalRequestUri, accessToken);
+            } catch (IllegalArgumentException ex) {
+                SecurityContextHolder.clearContext();
+                writeProblem(
+                    response,
+                    HttpStatus.UNAUTHORIZED,
+                    "invalid_dpop_proof",
+                    "Unauthorized",
+                    ex.getMessage(),
+                    request.getRequestURI(),
+                    fapiId
+                );
+                return;
+            }
+
+            if (!isValidUuid(fapiId)) {
+                writeProblem(
+                    response,
+                    HttpStatus.BAD_REQUEST,
+                    "invalid_fapi_interaction_id",
+                    "Bad Request",
+                    "X-FAPI-Interaction-ID header must be a valid UUID",
+                    request.getRequestURI(),
+                    fapiId
+                );
+                return;
+            }
+
             List<SimpleGrantedAuthority> authorities = accessToken.roles().stream()
                 .map(SimpleGrantedAuthority::new)
                 .toList();

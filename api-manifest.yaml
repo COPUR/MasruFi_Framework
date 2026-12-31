@@ -11,6 +11,8 @@ kaneoCards:
   - MSF-4
   - MSF-5
   - MSF-7
+  - MSF-38
+  - MSF-41
 interfaces:
   - id: msf-murabaha-api
     type: openapi
@@ -56,4 +58,19 @@ interfaces:
     exposure: internal
     channel: amanahfi.islamic.events
     path: docs/contracts/asyncapi/msf-loan-events-v1.yaml
+    aspCatalogRef: pending-asp-registration
+  - id: msf-product-orchestration-api
+    type: openapi
+    specVersion: "3.1.0"
+    version: "1.0.0"
+    exposure: partner
+    path: docs/contracts/openapi/msf-product-orchestration-v1.yaml
+    aspCatalogRef: pending-asp-registration
+  - id: msf-product-orchestration-events
+    type: asyncapi
+    specVersion: "3.0.0"
+    version: "1.0.0"
+    exposure: internal
+    channel: amanahfi.islamic.events
+    path: docs/contracts/asyncapi/msf-product-orchestration-events-v1.yaml
     aspCatalogRef: pending-asp-registration

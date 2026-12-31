@@ -1,0 +1,206 @@
+asyncapi: 3.0.0
+info:
+  title: MasruFi Sharia Product Orchestration Events
+  version: 1.0.0
+  description: >-
+    CloudEvents 1.0 transactional outbox events emitted on amanahfi.islamic.events
+    by the MSF-41 Sharia-compliant financial product orchestration workflow.
+defaultContentType: application/json
+channels:
+  amanahfiIslamicEvents:
+    address: amanahfi.islamic.events
+    messages:
+      orchestrationInitiated:
+        $ref: '#/components/messages/ProductOrchestrationInitiatedEvent'
+      orchestrationBooked:
+        $ref: '#/components/messages/ProductOrchestrationBookedEvent'
+      orchestrationSettled:
+        $ref: '#/components/messages/ProductOrchestrationSettledEvent'
+      orchestrationReversed:
+        $ref: '#/components/messages/ProductOrchestrationReversedEvent'
+operations:
+  publishOrchestrationEvents:
+    action: send
+    channel:
+      $ref: '#/channels/amanahfiIslamicEvents'
+components:
+  messages:
+    ProductOrchestrationInitiatedEvent:
+      name: evt.msf.orchestration.initiated.v1
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/ProductOrchestrationInitiatedPayload'
+    ProductOrchestrationBookedEvent:
+      name: evt.msf.orchestration.booked.v1
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/ProductOrchestrationBookedPayload'
+    ProductOrchestrationSettledEvent:
+      name: evt.msf.orchestration.settled.v1
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/ProductOrchestrationSettledPayload'
+    ProductOrchestrationReversedEvent:
+      name: evt.msf.orchestration.reversed.v1
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/ProductOrchestrationReversedPayload'
+  schemas:
+    CloudEventsHeaders:
+      type: object
+      additionalProperties: false
+      required:
+        - ce_id
+        - ce_type
+        - ce_specversion
+        - ce_source
+        - ce_time
+        - traceparent
+        - mandateid
+      properties:
+        ce_id:
+          type: string
+          minLength: 1
+        ce_type:
+          type: string
+          enum:
+            - evt.msf.orchestration.initiated.v1
+            - evt.msf.orchestration.booked.v1
+            - evt.msf.orchestration.settled.v1
+            - evt.msf.orchestration.reversed.v1
+        ce_specversion:
+          type: string
+          const: '1.0'
+        ce_source:
+          type: string
+          const: urn:masrufi:msf:product-orchestration
+        ce_time:
+          type: string
+          format: date-time
+        traceparent:
+          type: string
+          pattern: '^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$'
+        mandateid:
+          type: string
+          minLength: 1
+    ProductOrchestrationInitiatedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - orchestrationId
+        - contractType
+        - shariaStandard
+        - customerId
+        - mandateId
+        - principalMinor
+        - profitOrRentalMinor
+        - totalObligationMinor
+        - currency
+        - shariaRuleVersion
+        - status
+      properties:
+        orchestrationId:
+          type: string
+        contractType:
+          type: string
+          enum: [MURABAHA, QARD_HASSAN, IJARAH, MUSHARAKAH, ISTISNA, SALAM]
+        shariaStandard:
+          type: string
+        customerId:
+          type: string
+        mandateId:
+          type: string
+        principalMinor:
+          type: integer
+          minimum: 1
+        profitOrRentalMinor:
+          type: integer
+          minimum: 0
+        totalObligationMinor:
+          type: integer
+          minimum: 1
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        shariaRuleVersion:
+          type: string
+        status:
+          type: string
+          const: SCREENED_COMPLIANT
+    ProductOrchestrationBookedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - orchestrationId
+        - contractType
+        - status
+        - bookedAt
+        - version
+      properties:
+        orchestrationId:
+          type: string
+        contractType:
+          type: string
+        status:
+          type: string
+          const: BOOKED
+        bookedAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          minimum: 0
+    ProductOrchestrationSettledPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - orchestrationId
+        - contractType
+        - status
+        - settledAt
+        - version
+      properties:
+        orchestrationId:
+          type: string
+        contractType:
+          type: string
+        status:
+          type: string
+          const: SETTLED
+        settledAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          minimum: 0
+    ProductOrchestrationReversedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - orchestrationId
+        - contractType
+        - status
+        - reversalReason
+        - reversedAt
+        - version
+      properties:
+        orchestrationId:
+          type: string
+        contractType:
+          type: string
+        status:
+          type: string
+          const: REVERSED
+        reversalReason:
+          type: string
+          minLength: 1
+        reversedAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          minimum: 0

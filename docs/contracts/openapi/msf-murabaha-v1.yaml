@@ -653,6 +653,164 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /api/v1/msf/orchestrations:
+    post:
+      operationId: initiateShariaProductOrchestration
+      tags:
+        - Contracts
+      summary: Initiate and Sharia-screen a financial product orchestration (MSF-41)
+      parameters:
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InitiateOrchestrationRequest"
+      responses:
+        "201":
+          description: Orchestration initiated and screened compliant.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShariaProductOrchestrationView"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+    get:
+      operationId: listCustomerOrchestrations
+      tags:
+        - Contracts
+      summary: List Sharia product orchestrations for a customer (MSF-41)
+      parameters:
+        - name: customerId
+          in: query
+          required: true
+          schema:
+            $ref: "#/components/schemas/Identifier"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Customer orchestrations retrieved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomerOrchestrationsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/msf/orchestrations/{orchestrationId}:
+    get:
+      operationId: getShariaProductOrchestration
+      tags:
+        - Contracts
+      summary: Retrieve a Sharia product orchestration Control Record (MSF-41)
+      parameters:
+        - $ref: "#/components/parameters/OrchestrationIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Orchestration retrieved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShariaProductOrchestrationView"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/msf/orchestrations/{orchestrationId}/book:
+    post:
+      operationId: bookShariaProductOrchestration
+      tags:
+        - Contracts
+      summary: Transition a screened compliant orchestration to BOOKED (MSF-41)
+      parameters:
+        - $ref: "#/components/parameters/OrchestrationIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Orchestration booked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShariaProductOrchestrationView"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/msf/orchestrations/{orchestrationId}/settle:
+    post:
+      operationId: settleShariaProductOrchestration
+      tags:
+        - Contracts
+      summary: Transition a booked orchestration to SETTLED (MSF-41)
+      parameters:
+        - $ref: "#/components/parameters/OrchestrationIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Orchestration settled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShariaProductOrchestrationView"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/msf/orchestrations/{orchestrationId}/reverse:
+    post:
+      operationId: reverseShariaProductOrchestration
+      tags:
+        - Contracts
+      summary: Execute idempotent compensating reversal on a booked or settled orchestration (MSF-41)
+      parameters:
+        - $ref: "#/components/parameters/OrchestrationIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReverseOrchestrationRequest"
+      responses:
+        "200":
+          description: Orchestration reversed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShariaProductOrchestrationView"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
 components:
   securitySchemes:
     bearerAuth:
@@ -672,6 +830,12 @@ components:
         $ref: "#/components/schemas/Identifier"
     CaseIdPath:
       name: caseId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/Identifier"
+    OrchestrationIdPath:
+      name: orchestrationId
       in: path
       required: true
       schema:
@@ -1461,3 +1625,152 @@ components:
         releasedAt:
           type: string
           format: date-time
+    InitiateOrchestrationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - contractType
+        - customerId
+        - mandateId
+        - assetCategory
+        - assetDescription
+        - principalMinor
+        - profitOrRentalMinor
+        - currency
+        - shariaRuleVersion
+        - supplierOwnershipVerified
+        - fixedNonCompoundingPrice
+      properties:
+        contractType:
+          type: string
+          enum: [MURABAHA, QARD_HASSAN, IJARAH, MUSHARAKAH, ISTISNA, SALAM]
+        customerId:
+          $ref: "#/components/schemas/Identifier"
+        mandateId:
+          $ref: "#/components/schemas/Identifier"
+        assetCategory:
+          type: string
+          minLength: 1
+        assetDescription:
+          type: string
+          minLength: 1
+        principalMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        profitOrRentalMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        shariaRuleVersion:
+          type: string
+          minLength: 1
+        supplierOwnershipVerified:
+          type: boolean
+        fixedNonCompoundingPrice:
+          type: boolean
+    ReverseOrchestrationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          minLength: 1
+    ShariaProductOrchestrationView:
+      type: object
+      additionalProperties: false
+      required:
+        - orchestrationId
+        - contractType
+        - shariaStandard
+        - customerId
+        - mandateId
+        - assetCategory
+        - assetDescription
+        - principalMinor
+        - profitOrRentalMinor
+        - totalObligationMinor
+        - currency
+        - shariaRuleVersion
+        - status
+        - complianceNotes
+        - createdAt
+        - updatedAt
+        - version
+      properties:
+        orchestrationId:
+          $ref: "#/components/schemas/Identifier"
+        contractType:
+          type: string
+          enum: [MURABAHA, QARD_HASSAN, IJARAH, MUSHARAKAH, ISTISNA, SALAM]
+        shariaStandard:
+          type: string
+        customerId:
+          $ref: "#/components/schemas/Identifier"
+        mandateId:
+          $ref: "#/components/schemas/Identifier"
+        assetCategory:
+          type: string
+        assetDescription:
+          type: string
+        principalMinor:
+          type: integer
+          format: int64
+        profitOrRentalMinor:
+          type: integer
+          format: int64
+        totalObligationMinor:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        shariaRuleVersion:
+          type: string
+        status:
+          type: string
+          enum: [INITIATED, SCREENED_COMPLIANT, BOOKED, SETTLED, REJECTED, REVERSED]
+        complianceNotes:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        bookedAt:
+          type: [string, "null"]
+          format: date-time
+        settledAt:
+          type: [string, "null"]
+          format: date-time
+        reversedAt:
+          type: [string, "null"]
+          format: date-time
+        reversalReason:
+          type: [string, "null"]
+        version:
+          type: integer
+          format: int64
+    CustomerOrchestrationsResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - customerId
+        - totalCount
+        - orchestrations
+      properties:
+        customerId:
+          $ref: "#/components/schemas/Identifier"
+        totalCount:
+          type: integer
+        orchestrations:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShariaProductOrchestrationView"
