@@ -1,6 +1,5 @@
 package com.masrufi.framework.api.ui;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.masrufi.framework.infrastructure.security.LocalOidcIssuerService;
 import com.masrufi.framework.infrastructure.security.LocalOidcIssuerService.IssuedToken;
 import jakarta.servlet.http.HttpServletRequest;
@@ -28,8 +27,10 @@ public class LocalOidcController {
     public record LocalTokenRequest(
         @NotBlank String username,
         @NotBlank String password,
-        @NotNull JsonNode dpopJwk
+        @NotNull Map<String, Object> dpopJwk
     ) {}
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
 
     private final LocalOidcIssuerService issuerService;
 
@@ -68,7 +69,7 @@ public class LocalOidcController {
             IssuedToken issued = issuerService.authenticateAndIssue(
                 request.username(),
                 request.password(),
-                request.dpopJwk()
+                request.dpopJwk() == null ? null : JSON.valueToTree(request.dpopJwk())
             );
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("access_token", issued.accessToken());
