@@ -5,7 +5,7 @@ This document describes the model classes created to support the `LoanBusinessRu
 ## Created Classes
 
 ### 1. LoanEligibilityResult
-**Location**: `/Users/alicopur/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/LoanEligibilityResult.java`
+**Location**: `<agent-home>/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/LoanEligibilityResult.java`
 
 **Purpose**: Main result object containing complete eligibility assessment for a loan application.
 
@@ -16,7 +16,7 @@ This document describes the model classes created to support the `LoanBusinessRu
 - Supports categorization of violations by severity
 
 ### 2. BusinessRuleViolation
-**Location**: `/Users/alicopur/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/BusinessRuleViolation.java`
+**Location**: `<agent-home>/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/BusinessRuleViolation.java`
 
 **Purpose**: Represents a violation of a business rule during loan assessment.
 
@@ -27,7 +27,7 @@ This document describes the model classes created to support the `LoanBusinessRu
 - Supports different severity levels (ERROR, WARNING, INFO)
 
 ### 3. BusinessRuleType
-**Location**: `/Users/alicopur/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/BusinessRuleType.java`
+**Location**: `<agent-home>/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/BusinessRuleType.java`
 
 **Purpose**: Enumeration defining types of business rules that can be violated.
 
@@ -38,7 +38,7 @@ This document describes the model classes created to support the `LoanBusinessRu
 - Indicates which rules are typically blocking vs. warning
 
 ### 4. ViolationSeverity
-**Location**: `/Users/alicopur/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/ViolationSeverity.java`
+**Location**: `<agent-home>/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/ViolationSeverity.java`
 
 **Purpose**: Enumeration defining severity levels for business rule violations.
 
@@ -49,7 +49,7 @@ This document describes the model classes created to support the `LoanBusinessRu
 - Utility methods for determining impact on approval
 
 ### 5. CreditScoreCheck
-**Location**: `/Users/alicopur/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/CreditScoreCheck.java`
+**Location**: `<agent-home>/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/CreditScoreCheck.java`
 
 **Purpose**: Contains credit score eligibility assessment results.
 
@@ -60,7 +60,7 @@ This document describes the model classes created to support the `LoanBusinessRu
 - Calculates qualification for premium rates
 
 ### 6. DebtToIncomeCheck
-**Location**: `/Users/alicopur/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/DebtToIncomeCheck.java`
+**Location**: `<agent-home>/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/DebtToIncomeCheck.java`
 
 **Purpose**: Contains debt-to-income ratio assessment results.
 
@@ -71,7 +71,7 @@ This document describes the model classes created to support the `LoanBusinessRu
 - Provides risk level assessment
 
 ### 7. LoanToValueCheck
-**Location**: `/Users/alicopur/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/LoanToValueCheck.java`
+**Location**: `<agent-home>/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/LoanToValueCheck.java`
 
 **Purpose**: Contains loan-to-value ratio assessment for secured loans.
 
@@ -82,7 +82,7 @@ This document describes the model classes created to support the `LoanBusinessRu
 - Determines mortgage insurance requirements
 
 ### 8. EmploymentCheck
-**Location**: `/Users/alicopur/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/EmploymentCheck.java`
+**Location**: `<agent-home>/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/EmploymentCheck.java`
 
 **Purpose**: Contains employment stability assessment results.
 
@@ -93,7 +93,7 @@ This document describes the model classes created to support the `LoanBusinessRu
 - Identifies risk factors and verification needs
 
 ### 9. BankingHistoryCheck
-**Location**: `/Users/alicopur/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/BankingHistoryCheck.java`
+**Location**: `<agent-home>/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/BankingHistoryCheck.java`
 
 **Purpose**: Contains banking relationship history assessment.
 
@@ -104,7 +104,7 @@ This document describes the model classes created to support the `LoanBusinessRu
 - Recommends monitoring frequency
 
 ### 10. RiskScore
-**Location**: `/Users/alicopur/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/RiskScore.java`
+**Location**: `<agent-home>/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/RiskScore.java`
 
 **Purpose**: Contains calculated overall risk score and analysis.
 
@@ -115,7 +115,7 @@ This document describes the model classes created to support the `LoanBusinessRu
 - Suggests interest rate adjustments and monitoring levels
 
 ### 11. RiskFactor
-**Location**: `/Users/alicopur/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/RiskFactor.java`
+**Location**: `<agent-home>/Documents/GitHub/enterprise-loan-management-system/src/main/java/com/loanmanagement/loan/domain/model/RiskFactor.java`
 
 **Purpose**: Represents individual factors contributing to risk assessment.
 
