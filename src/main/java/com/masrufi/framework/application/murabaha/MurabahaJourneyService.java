@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masrufi.framework.application.audit.AuditService;
 import com.masrufi.framework.application.audit.SecretRedactor;
 import com.masrufi.framework.application.idempotency.IdempotencyProperties;
+import com.masrufi.framework.domain.murabaha.journey.AgentKillSwitchEngagedException;
 import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
 import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseNotFoundException;
@@ -15,6 +16,8 @@ import com.masrufi.framework.domain.murabaha.journey.MurabahaStateConflictExcept
 import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleCatalog;
 import com.masrufi.framework.domain.murabaha.journey.ShariaBoardRuleSet;
 import com.masrufi.framework.domain.murabaha.journey.ShariaComplianceException;
+import com.masrufi.framework.infrastructure.persistence.murabaha.ProfitRateDisclosureJpaEntity;
+import com.masrufi.framework.infrastructure.persistence.murabaha.ProfitRateDisclosureSpringDataRepository;
 import com.masrufi.framework.domain.murabaha.journey.ShariaScreeningResult;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.observation.Observation;
@@ -67,6 +70,12 @@ public class MurabahaJourneyService {
     private final AuditService auditService;
     private final MurabahaObservabilityProperties observabilityProperties;
     private final ObservationRegistry observationRegistry;
+    private ProfitRateDisclosureSpringDataRepository profitRateDisclosureRepository;
+
+    @Autowired(required = false)
+    public void setProfitRateDisclosureRepository(ProfitRateDisclosureSpringDataRepository profitRateDisclosureRepository) {
+        this.profitRateDisclosureRepository = profitRateDisclosureRepository;
+    }
 
     @Autowired
     public MurabahaJourneyService(
@@ -1052,6 +1061,361 @@ public class MurabahaJourneyService {
             }
         );
     }
+
+    private static final String PROFIT_RATE_DISCLOSURE_SCOPE_PREFIX = "msf:profit-disc:";
+    private static final int MAX_IDEMPOTENCY_SCOPE_LENGTH = 64;
+    private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;
+
+    /**
+     * Builds a deterministic idempotency scope bounded to the durable store's 64-character column limit
+     * so long institutional or UUID actor identifiers never overflow persistence (MSF-71).
+     */
+    public static String profitRateDisclosureIdempotencyScope(String actorId) {
+        if (actorId == null || actorId.isBlank()) {
+            throw new IllegalArgumentException("actorId must not be blank");
+        }
+        String trimmed = actorId.trim();
+        String direct = PROFIT_RATE_DISCLOSURE_SCOPE_PREFIX + trimmed;
+        if (direct.length() <= MAX_IDEMPOTENCY_SCOPE_LENGTH) {
+            return direct;
+        }
+        String hashPrefix = PROFIT_RATE_DISCLOSURE_SCOPE_PREFIX + "h:";
+        return hashPrefix + IdempotencyStore.fingerprint(trimmed)
+            .substring(0, MAX_IDEMPOTENCY_SCOPE_LENGTH - hashPrefix.length());
+    }
+
+    @Transactional
+    public ProfitRateDisclosureResult discloseProfitRate(
+        String idempotencyKey,
+        String fapiInteractionId,
+        String traceparent,
+        String actorId,
+        String caseId
+    ) {
+        String validTraceparent = resolveTraceparent(traceparent);
+        String idempotencyScope = profitRateDisclosureIdempotencyScope(actorId);
+        String normalizedActorId = actorId.trim();
+        if (caseId == null || caseId.isBlank()) {
+            throw new IllegalArgumentException("caseId must not be blank");
+        }
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new IllegalArgumentException("Idempotency-Key must not be blank");
+        }
+        String normalizedIdempotencyKey = idempotencyKey.trim();
+        if (normalizedIdempotencyKey.length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
+            throw new IllegalArgumentException(
+                "Idempotency-Key must not exceed " + MAX_IDEMPOTENCY_KEY_LENGTH + " characters"
+            );
+        }
+        String normalizedCaseId = caseId.trim();
+        if (killSwitchService != null) {
+            try {
+                killSwitchService.assertAgentAllowed(normalizedActorId);
+            } catch (AgentKillSwitchEngagedException ex) {
+                recordDurableDeniedDisclosureAudit(
+                    normalizedCaseId,
+                    "kill-switch",
+                    normalizedActorId,
+                    "AGENT",
+                    "unknown",
+                    "agent_kill_switch_engaged",
+                    ex.getMessage(),
+                    fapiInteractionId,
+                    validTraceparent
+                );
+                throw ex;
+            }
+        }
+        String fp = IdempotencyStore.fingerprint(
+            "profit-rate-disclosure:" + normalizedActorId + "|" + normalizedCaseId
+        );
+        return idempotencyStore.executeScoped(
+            idempotencyScope,
+            normalizedIdempotencyKey,
+            fp,
+            ProfitRateDisclosureResult.class,
+            () -> {
+                MurabahaFinancingCase financingCase = requireCaseForUpdate(normalizedCaseId);
+                Instant now = clock.instant();
+                boolean isCustomer = Objects.equals(normalizedActorId, financingCase.getCustomerId());
+                AgentMandate mandate = (isCustomer
+                    ? mandateRepository.findById(financingCase.getMandateId())
+                    : mandateRepository.findByIdForUpdate(financingCase.getMandateId()))
+                    .orElseThrow(() -> new MandateViolationException("Mandate not found: " + financingCase.getMandateId()));
+                boolean isMandateAgent = Objects.equals(normalizedActorId, mandate.getAgentId());
+                if (!isCustomer && !isMandateAgent) {
+                    recordDurableDeniedDisclosureAudit(
+                        normalizedCaseId,
+                        financingCase.getMandateId(),
+                        normalizedActorId,
+                        "AGENT",
+                        financingCase.getShariaRuleVersion(),
+                        "unauthorized_caller",
+                        "Caller is not authorized to disclose profit rate for case: " + normalizedCaseId,
+                        fapiInteractionId,
+                        validTraceparent
+                    );
+                    throw new MandateViolationException(
+                        "Caller is not authorized to disclose profit rate for case: " + normalizedCaseId
+                    );
+                }
+                if (!isCustomer) {
+                    if (mandate.isRevoked()) {
+                        recordDurableDeniedDisclosureAudit(
+                            normalizedCaseId,
+                            financingCase.getMandateId(),
+                            normalizedActorId,
+                            "AGENT",
+                            financingCase.getShariaRuleVersion(),
+                            "mandate_revoked",
+                            "Mandate has been revoked: " + mandate.getMandateId(),
+                            fapiInteractionId,
+                            validTraceparent
+                        );
+                        throw new MandateViolationException(
+                            "Mandate has been revoked: " + mandate.getMandateId()
+                        );
+                    }
+                    if (now.isAfter(mandate.getExpiresAt())) {
+                        recordDurableDeniedDisclosureAudit(
+                            normalizedCaseId,
+                            financingCase.getMandateId(),
+                            normalizedActorId,
+                            "AGENT",
+                            financingCase.getShariaRuleVersion(),
+                            "mandate_expired",
+                            "Mandate expired at " + mandate.getExpiresAt(),
+                            fapiInteractionId,
+                            validTraceparent
+                        );
+                        throw new MandateViolationException(
+                            "Mandate expired at " + mandate.getExpiresAt()
+                        );
+                    }
+                    try {
+                        mandate.authorize(
+                            "msf:murabaha:contract",
+                            financingCase.getCustomerId(),
+                            financingCase.getAssetCategory(),
+                            0L,
+                            financingCase.getCurrency(),
+                            now
+                        );
+                    } catch (MandateViolationException ex) {
+                        recordDurableDeniedDisclosureAudit(
+                            normalizedCaseId,
+                            financingCase.getMandateId(),
+                            normalizedActorId,
+                            "AGENT",
+                            financingCase.getShariaRuleVersion(),
+                            "mandate_policy_violation",
+                            ex.getMessage(),
+                            fapiInteractionId,
+                            validTraceparent
+                        );
+                        throw ex;
+                    }
+                }
+                String actorType = isCustomer ? "CUSTOMER" : "AGENT";
+
+                MurabahaFinancingCase.ProfitRateDisclosure disclosure;
+                try {
+                    disclosure = financingCase.discloseProfitRate(ruleCatalog, true, now);
+                } catch (MurabahaStateConflictException ex) {
+                    recordDurableDeniedDisclosureAudit(
+                        normalizedCaseId,
+                        financingCase.getMandateId(),
+                        normalizedActorId,
+                        actorType,
+                        financingCase.getShariaRuleVersion(),
+                        ex.getCode(),
+                        ex.getMessage(),
+                        fapiInteractionId,
+                        validTraceparent
+                    );
+                    throw ex;
+                } catch (ShariaComplianceException ex) {
+                    recordDurableDeniedDisclosureAudit(
+                        normalizedCaseId,
+                        financingCase.getMandateId(),
+                        normalizedActorId,
+                        actorType,
+                        financingCase.getShariaRuleVersion(),
+                        "sharia_compliance_rejected",
+                        ex.getMessage(),
+                        fapiInteractionId,
+                        validTraceparent
+                    );
+                    throw ex;
+                }
+
+                String disclosureId = "disc-" + UUID.randomUUID().toString().substring(0, 12);
+                if (profitRateDisclosureRepository != null) {
+                    ProfitRateDisclosureJpaEntity existing = profitRateDisclosureRepository.findByCaseId(normalizedCaseId)
+                        .orElse(null);
+                    if (existing != null) {
+                        if (!Objects.equals(existing.getDisclosureDigest(), disclosure.disclosureDigest())) {
+                            recordDurableDeniedDisclosureAudit(
+                                normalizedCaseId,
+                                financingCase.getMandateId(),
+                                normalizedActorId,
+                                actorType,
+                                financingCase.getShariaRuleVersion(),
+                                "profit_rate_disclosure_immutable",
+                                "Murabaha profit-rate disclosure is immutable once recorded for case: " + normalizedCaseId,
+                                fapiInteractionId,
+                                validTraceparent
+                            );
+                            throw new MurabahaStateConflictException(
+                                "profit_rate_disclosure_immutable",
+                                "Murabaha profit-rate disclosure is immutable once recorded for case: " + normalizedCaseId
+                            );
+                        }
+                        disclosureId = existing.getDisclosureId();
+                        existing.recordReaffirmation(now);
+                        profitRateDisclosureRepository.saveAndFlush(existing);
+                    } else {
+                        ProfitRateDisclosureJpaEntity created = new ProfitRateDisclosureJpaEntity(
+                            disclosureId,
+                            normalizedCaseId,
+                            disclosure.costPriceMinor(),
+                            disclosure.markupMinor(),
+                            disclosure.totalSaleMinor(),
+                            disclosure.profitRateBps(),
+                            disclosure.currency(),
+                            disclosure.shariaRuleVersion(),
+                            disclosure.assetOwnershipVerified(),
+                            disclosure.disclosureDigest(),
+                            now
+                        );
+                        profitRateDisclosureRepository.saveAndFlush(created);
+                    }
+                }
+                MurabahaFinancingCase savedCase = caseRepository.save(financingCase);
+
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("disclosureId", disclosureId);
+                payload.put("caseId", normalizedCaseId);
+                payload.put("mandateId", savedCase.getMandateId());
+                payload.put("costPriceMinor", disclosure.costPriceMinor());
+                payload.put("markupMinor", disclosure.markupMinor());
+                payload.put("totalSaleMinor", disclosure.totalSaleMinor());
+                payload.put("profitRateBps", disclosure.profitRateBps());
+                payload.put("currency", disclosure.currency());
+                payload.put("shariaRuleVersion", disclosure.shariaRuleVersion());
+                payload.put("assetOwnershipVerified", disclosure.assetOwnershipVerified());
+                payload.put("immutableBeforeAcceptance", disclosure.immutableBeforeAcceptance());
+                payload.put("interestAccruedMinor", 0L);
+                payload.put("disclosureDigest", disclosure.disclosureDigest());
+                payload.put("disclosedAt", now.toString());
+
+                emitConfirmedEvent(
+                    "evt.msf.murabaha.profit-rate-disclosed.v1",
+                    normalizedCaseId,
+                    savedCase.getMandateId(),
+                    validTraceparent,
+                    payload
+                );
+                emitAuditEvent(
+                    normalizedCaseId,
+                    savedCase.getMandateId(),
+                    normalizedActorId,
+                    actorType,
+                    "DISCLOSE_PROFIT_RATE",
+                    "ALLOWED",
+                    savedCase.getShariaRuleVersion(),
+                    fapiInteractionId,
+                    validTraceparent
+                );
+
+                return new ProfitRateDisclosureResult(
+                    disclosureId,
+                    normalizedCaseId,
+                    disclosure.costPriceMinor(),
+                    disclosure.markupMinor(),
+                    disclosure.totalSaleMinor(),
+                    disclosure.profitRateBps(),
+                    disclosure.currency(),
+                    disclosure.shariaRuleVersion(),
+                    disclosure.assetOwnershipVerified(),
+                    disclosure.immutableBeforeAcceptance(),
+                    disclosure.disclosureDigest(),
+                    now
+                );
+            }
+        );
+    }
+
+    private void recordDurableDeniedDisclosureAudit(
+        String caseId,
+        String mandateId,
+        String actorId,
+        String actorType,
+        String shariaRuleVersion,
+        String rejectionCode,
+        String reason,
+        String fapiInteractionId,
+        String traceparent
+    ) {
+        if (!observabilityProperties.isEnabled()) {
+            return;
+        }
+        boolean redact = observabilityProperties.isRedactSecrets();
+        String safeActorId = redact ? SecretRedactor.redact(actorId) : actorId;
+        String safeRuleVersion = redact ? SecretRedactor.redact(shariaRuleVersion) : shariaRuleVersion;
+        String safeFapiId = redact ? SecretRedactor.redact(fapiInteractionId) : fapiInteractionId;
+        String safeReason = redact ? SecretRedactor.redact(reason) : reason;
+
+        if (observationRegistry != null) {
+            Observation.createNotStarted("msf.murabaha.journey", observationRegistry)
+                .lowCardinalityKeyValue("decision.stage", "DISCLOSE_PROFIT_RATE")
+                .lowCardinalityKeyValue("outcome", AuditService.OUTCOME_DENIED)
+                .highCardinalityKeyValue("agent.id", safeActorId == null ? "" : safeActorId)
+                .highCardinalityKeyValue("mandate.id", mandateId == null ? "" : mandateId)
+                .highCardinalityKeyValue("traceparent", traceparent == null ? "" : traceparent)
+                .observe(() -> {});
+        }
+        if (auditService == null) {
+            return;
+        }
+
+        Map<String, Object> traceAttributes = new LinkedHashMap<>();
+        traceAttributes.put("agent.id", safeActorId);
+        traceAttributes.put("mandate.id", mandateId);
+
+        Map<String, Object> extraFields = new LinkedHashMap<>();
+        extraFields.put("shariaRuleVersion", safeRuleVersion);
+        extraFields.put("decisionStage", "DISCLOSE_PROFIT_RATE");
+        extraFields.put("actorType", actorType);
+        extraFields.put("mandateId", mandateId);
+        extraFields.put("rejectionCode", rejectionCode);
+        extraFields.put("traceAttributes", traceAttributes);
+
+        auditService.recordDeniedJourneyAuditTrace(
+            "DISCLOSE_PROFIT_RATE",
+            caseId,
+            safeActorId,
+            safeFapiId,
+            traceparent,
+            "Murabaha stage DISCLOSE_PROFIT_RATE [DENIED]: " + safeReason,
+            extraFields
+        );
+    }
+
+    public record ProfitRateDisclosureResult(
+        String disclosureId,
+        String caseId,
+        long costPriceMinor,
+        long markupMinor,
+        long totalSaleMinor,
+        long profitRateBps,
+        String currency,
+        String shariaRuleVersion,
+        boolean assetOwnershipVerified,
+        boolean immutableBeforeAcceptance,
+        String disclosureDigest,
+        Instant disclosedAt
+    ) {}
 
     @Transactional
     public EarlySettlementResult settleEarly(

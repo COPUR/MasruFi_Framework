@@ -308,6 +308,41 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/UnprocessableEntity"
+  /api/v1/msf/murabaha/requests/{caseId}/profit-rate-disclosure:
+    post:
+      operationId: discloseMurabahaProfitRate
+      tags:
+        - MurabahaJourney
+      summary: Step 3b - Idempotently disclose immutable pre-acceptance Murabaha profit rate and Sharia pricing terms
+      parameters:
+        - $ref: "#/components/parameters/CaseIdPath"
+        - $ref: "#/components/parameters/FapiInteractionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Traceparent"
+      responses:
+        "200":
+          description: Pre-acceptance Murabaha profit-rate disclosure recorded or replayed idempotently.
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: "#/components/headers/FapiInteractionId"
+            traceparent:
+              $ref: "#/components/headers/Traceparent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfitRateDisclosureResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
   /api/v1/msf/murabaha/requests/{caseId}/sign:
     post:
       operationId: signMurabahaContract
@@ -1151,6 +1186,61 @@ components:
         currency:
           $ref: "#/components/schemas/CurrencyCode"
         settledAt:
+          type: string
+          format: date-time
+    ProfitRateDisclosureResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - disclosureId
+        - caseId
+        - costPriceMinor
+        - markupMinor
+        - totalSaleMinor
+        - profitRateBps
+        - currency
+        - shariaRuleVersion
+        - assetOwnershipVerified
+        - immutableBeforeAcceptance
+        - disclosureDigest
+        - disclosedAt
+      properties:
+        disclosureId:
+          $ref: "#/components/schemas/Identifier"
+        caseId:
+          $ref: "#/components/schemas/Identifier"
+        costPriceMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        markupMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        totalSaleMinor:
+          type: integer
+          format: int64
+          minimum: 1
+        profitRateBps:
+          type: integer
+          format: int64
+          minimum: 0
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+        shariaRuleVersion:
+          type: string
+          minLength: 1
+          maxLength: 64
+        assetOwnershipVerified:
+          type: boolean
+          const: true
+        immutableBeforeAcceptance:
+          type: boolean
+          const: true
+        disclosureDigest:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+        disclosedAt:
           type: string
           format: date-time
     InstallmentItem:

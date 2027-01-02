@@ -11,6 +11,9 @@ kaneoCards:
   - MSF-4
   - MSF-5
   - MSF-7
+  - MSF-71
+  - MSF-78
+  - MSF-79
 interfaces:
   - id: msf-murabaha-api
     type: openapi
