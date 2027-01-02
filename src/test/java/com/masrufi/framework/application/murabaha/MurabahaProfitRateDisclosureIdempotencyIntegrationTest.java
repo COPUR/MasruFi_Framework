@@ -7,6 +7,7 @@ import com.masrufi.framework.application.audit.AuditService;
 import com.masrufi.framework.application.audit.SecurityAuditLogRecord;
 import com.masrufi.framework.application.service.IdempotencyConflictException;
 import com.masrufi.framework.contracts.MurabahaContractCompatibilityValidator;
+import com.masrufi.framework.domain.murabaha.journey.AgentKillSwitchEngagedException;
 import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
 import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseStatus;
@@ -54,6 +55,9 @@ class MurabahaProfitRateDisclosureIdempotencyIntegrationTest {
 
     @Autowired
     private AuditService auditService;
+
+    @Autowired
+    private AgentKillSwitchService killSwitchService;
 
     @Test
     void enforcesIdempotentReplayConflictDetectionBoundedScopeOptimisticLockingAndAsyncApi() throws Exception {
@@ -341,6 +345,189 @@ class MurabahaProfitRateDisclosureIdempotencyIntegrationTest {
         );
         assertThat(auditService.findAuditTrailForEntity("   ")).isEmpty();
         assertThat(auditService.findAuditTrailForEntity(null)).isEmpty();
+    }
+
+    @Test
+    void rejectsRevokedAndExpiredAgentMandatesWithDurableDeniedAuditAndNormalizesActorAndCaseIds() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String revokedMandateId = "MND-MSF78-REV-" + suffix;
+        String expiredMandateId = "MND-MSF78-EXP-" + suffix;
+        String normMandateId = "MND-MSF78-NORM-" + suffix;
+        String revokedCaseId = "CASE-MSF78-REV-" + suffix;
+        String expiredCaseId = "CASE-MSF78-EXP-" + suffix;
+        String normCaseId = "CASE-MSF78-NORM-" + suffix;
+        String revokedAgentId = "AGENT-78-REV-" + suffix;
+        String expiredAgentId = "AGENT-78-EXP-" + suffix;
+        String normAgentId = "AGENT-78-NORM-" + suffix;
+        String customerId = "CUST-MSF78-" + suffix;
+
+        AgentMandate revokedMandate = new AgentMandate(
+            revokedMandateId,
+            revokedAgentId,
+            customerId,
+            Set.of("msf:murabaha:request", "msf:murabaha:screen", "msf:murabaha:contract", "msf:murabaha:schedule"),
+            20_000_000L,
+            50_000_000L,
+            "AED",
+            Set.of("VEHICLE"),
+            MANDATE_EXPIRY
+        );
+        revokedMandate.revoke();
+        mandateRepository.save(revokedMandate);
+        caseRepository.save(preparedCase(revokedCaseId, revokedMandateId, customerId));
+
+        // 1. Revoked delegated agent fails closed with MandateViolationException and durable REQUIRES_NEW DENIED audit
+        assertThatThrownBy(() -> journeyService.discloseProfitRate(
+            "idem-revoked-agent-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            "  " + revokedAgentId + "  ",
+            revokedCaseId
+        ))
+            .isInstanceOf(MandateViolationException.class)
+            .hasMessageContaining("revoked");
+        assertThat(disclosureRepository.findByCaseId(revokedCaseId)).isEmpty();
+        assertThat(outboxRepository.findAll().stream()
+            .filter(e -> revokedCaseId.equals(e.getPartitionKey())
+                && "evt.msf.murabaha.profit-rate-disclosed.v1".equals(e.getCeType()))
+            .count()).isZero();
+        assertThat(auditService.findAuditTrailForEntity(revokedCaseId)).anyMatch(r ->
+            "DISCLOSE_PROFIT_RATE".equals(r.eventType())
+                && AuditService.OUTCOME_DENIED.equals(r.outcome())
+                && revokedAgentId.equals(r.actorId())
+                && r.metadataJson().contains("mandate_revoked")
+        );
+
+        // 2. Unauthorized caller also leaves a durable REQUIRES_NEW DENIED audit record with trimmed actorId
+        assertThatThrownBy(() -> journeyService.discloseProfitRate(
+            "idem-intruder-78-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            "  INTRUDER-78  ",
+            "  " + revokedCaseId + "  "
+        )).isInstanceOf(MandateViolationException.class);
+        assertThat(auditService.findAuditTrailForEntity(revokedCaseId)).anyMatch(r ->
+            "DISCLOSE_PROFIT_RATE".equals(r.eventType())
+                && AuditService.OUTCOME_DENIED.equals(r.outcome())
+                && "INTRUDER-78".equals(r.actorId())
+                && r.metadataJson().contains("unauthorized_caller")
+        );
+
+        // 3. Direct human customer remains authorized on their own case even after agent mandate revocation,
+        // and whitespace-padded actorId/caseId replay cleanly under canonical normalization
+        String customerKey = "idem-cust-norm-" + suffix;
+        MurabahaJourneyService.ProfitRateDisclosureResult customerFirst = journeyService.discloseProfitRate(
+            customerKey,
+            UUID.randomUUID().toString(),
+            null,
+            "  " + customerId + "  ",
+            "  " + revokedCaseId + "  "
+        );
+        MurabahaJourneyService.ProfitRateDisclosureResult customerReplay = journeyService.discloseProfitRate(
+            customerKey,
+            UUID.randomUUID().toString(),
+            null,
+            customerId,
+            revokedCaseId
+        );
+        assertThat(customerFirst.caseId()).isEqualTo(revokedCaseId);
+        assertThat(customerReplay.disclosureId()).isEqualTo(customerFirst.disclosureId());
+        assertThat(disclosureRepository.findByCaseId(revokedCaseId)).isPresent();
+
+        // 4. Expired delegated agent fails closed with MandateViolationException and durable REQUIRES_NEW DENIED audit
+        mandateRepository.save(new AgentMandate(
+            expiredMandateId,
+            expiredAgentId,
+            customerId,
+            Set.of("msf:murabaha:request", "msf:murabaha:screen", "msf:murabaha:contract", "msf:murabaha:schedule"),
+            20_000_000L,
+            50_000_000L,
+            "AED",
+            Set.of("VEHICLE"),
+            Instant.parse("2020-01-01T00:00:00Z")
+        ));
+        caseRepository.save(preparedCase(expiredCaseId, expiredMandateId, customerId));
+        assertThatThrownBy(() -> journeyService.discloseProfitRate(
+            "idem-expired-agent-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            expiredAgentId,
+            expiredCaseId
+        ))
+            .isInstanceOf(MandateViolationException.class)
+            .hasMessageContaining("expired");
+        assertThat(disclosureRepository.findByCaseId(expiredCaseId)).isEmpty();
+        assertThat(auditService.findAuditTrailForEntity(expiredCaseId)).anyMatch(r ->
+            "DISCLOSE_PROFIT_RATE".equals(r.eventType())
+                && AuditService.OUTCOME_DENIED.equals(r.outcome())
+                && expiredAgentId.equals(r.actorId())
+                && r.metadataJson().contains("mandate_expired")
+        );
+
+        // 5. Engaged kill-switch cannot be bypassed via leading/trailing whitespace on actorId
+        mandateRepository.save(new AgentMandate(
+            normMandateId,
+            normAgentId,
+            customerId,
+            Set.of("msf:murabaha:request", "msf:murabaha:screen", "msf:murabaha:contract", "msf:murabaha:schedule"),
+            20_000_000L,
+            50_000_000L,
+            "AED",
+            Set.of("VEHICLE"),
+            MANDATE_EXPIRY
+        ));
+        caseRepository.save(preparedCase(normCaseId, normMandateId, customerId));
+        killSwitchService.engage(
+            "idem-ks-engage-78-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            "AUDITOR-78",
+            normAgentId,
+            "MSF-78 kill-switch normalization test"
+        );
+        try {
+            assertThatThrownBy(() -> journeyService.discloseProfitRate(
+                "idem-ks-padded-" + suffix,
+                UUID.randomUUID().toString(),
+                null,
+                "  " + normAgentId + "  ",
+                normCaseId
+            )).isInstanceOf(AgentKillSwitchEngagedException.class);
+            assertThat(disclosureRepository.findByCaseId(normCaseId)).isEmpty();
+        } finally {
+            killSwitchService.release(
+                "idem-ks-release-78-" + suffix,
+                UUID.randomUUID().toString(),
+                null,
+                "AUDITOR-78",
+                normAgentId,
+                "MSF-78 test cleanup"
+            );
+        }
+
+        // 6. After release, padded active agent succeeds cleanly and replays identically when unpadded
+        String normKey = "idem-agent-norm-" + suffix;
+        MurabahaJourneyService.ProfitRateDisclosureResult agentFirst = journeyService.discloseProfitRate(
+            normKey,
+            UUID.randomUUID().toString(),
+            null,
+            "  " + normAgentId + "  ",
+            "  " + normCaseId + "  "
+        );
+        MurabahaJourneyService.ProfitRateDisclosureResult agentReplay = journeyService.discloseProfitRate(
+            normKey,
+            UUID.randomUUID().toString(),
+            null,
+            normAgentId,
+            normCaseId
+        );
+        assertThat(agentFirst.caseId()).isEqualTo(normCaseId);
+        assertThat(agentReplay.disclosureId()).isEqualTo(agentFirst.disclosureId());
+        assertThat(auditService.findAuditTrailForEntity(normCaseId)).anyMatch(r ->
+            "DISCLOSE_PROFIT_RATE".equals(r.eventType())
+                && AuditService.OUTCOME_ALLOWED.equals(r.outcome())
+                && normAgentId.equals(r.actorId())
+        );
     }
 
     private MurabahaFinancingCase preparedCase(String caseId, String mandateId, String customerId) {
