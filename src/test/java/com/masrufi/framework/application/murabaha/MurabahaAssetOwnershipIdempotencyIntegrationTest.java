@@ -440,6 +440,153 @@ class MurabahaAssetOwnershipIdempotencyIntegrationTest {
         )).isEmpty();
     }
 
+    @Test
+    void rejectsRevokedAndExpiredAgentMandatesWithDurableDeniedAuditAndNormalizesActorId() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+
+        // 1. Revoked agent mandate fails closed with durable REQUIRES_NEW DENIED audit and zero state corruption
+        String revokedCaseId = "CASE-MSF76-REV-" + suffix;
+        String revokedMandateId = "MND-MSF76-REV-" + suffix;
+        String revokedCustomerId = "CUST-MSF76-REV-" + suffix;
+        String revokedAgentId = "AGENT-MSF76-REV-" + suffix;
+        AgentMandate revokedMandate = new AgentMandate(
+            revokedMandateId,
+            revokedAgentId,
+            revokedCustomerId,
+            Set.of("msf:murabaha:request", "msf:murabaha:schedule"),
+            20_000_000L,
+            50_000_000L,
+            "AED",
+            Set.of("VEHICLE"),
+            MANDATE_EXPIRY
+        );
+        revokedMandate.revoke();
+        mandateRepository.save(revokedMandate);
+        caseRepository.save(shariaApprovedCase(revokedCaseId, revokedMandateId, revokedCustomerId));
+
+        assertThatThrownBy(() -> journeyService.verifyPreSaleAssetOwnership(
+            "idem-revoked-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            revokedAgentId,
+            revokedCaseId,
+            "SUP-MSF72",
+            "ACQ-REV-" + suffix,
+            "RCPT-REV-" + suffix
+        ))
+            .isInstanceOf(MandateViolationException.class)
+            .hasMessageContaining("revoked");
+        assertThat(receiptRepository.findByCaseId(revokedCaseId)).isEmpty();
+        assertThat(caseRepository.findById(revokedCaseId).orElseThrow().isFinancierAssetOwned()).isFalse();
+        assertThat(outboxRepository.findAll().stream()
+            .filter(e -> revokedCaseId.equals(e.getPartitionKey())
+                && "evt.msf.murabaha.asset-ownership-verified.v1".equals(e.getCeType()))
+            .count()).isZero();
+        assertThat(auditLogRepository.findByEntityId(revokedCaseId))
+            .anyMatch(r -> "VERIFY_PRE_SALE_ASSET_OWNERSHIP".equals(r.eventType())
+                && AuditService.OUTCOME_DENIED.equals(r.outcome())
+                && revokedAgentId.equals(r.actorId()));
+
+        // Customer acting directly on their own case still succeeds even after revoking the delegated agent mandate
+        MurabahaJourneyService.AssetOwnershipVerificationResult customerResult =
+            journeyService.verifyPreSaleAssetOwnership(
+                "idem-revoked-cust-" + suffix,
+                UUID.randomUUID().toString(),
+                null,
+                revokedCustomerId,
+                revokedCaseId,
+                "SUP-MSF72",
+                "ACQ-REV-" + suffix,
+                "RCPT-REV-" + suffix
+            );
+        assertThat(customerResult.verified()).isTrue();
+
+        // 2. Expired agent mandate fails closed with durable REQUIRES_NEW DENIED audit and zero state corruption
+        String expiredCaseId = "CASE-MSF76-EXP-" + suffix;
+        String expiredMandateId = "MND-MSF76-EXP-" + suffix;
+        String expiredCustomerId = "CUST-MSF76-EXP-" + suffix;
+        String expiredAgentId = "AGENT-MSF76-EXP-" + suffix;
+        mandateRepository.save(new AgentMandate(
+            expiredMandateId,
+            expiredAgentId,
+            expiredCustomerId,
+            Set.of("msf:murabaha:request", "msf:murabaha:schedule"),
+            20_000_000L,
+            50_000_000L,
+            "AED",
+            Set.of("VEHICLE"),
+            Instant.parse("2020-01-01T00:00:00Z")
+        ));
+        caseRepository.save(shariaApprovedCase(expiredCaseId, expiredMandateId, expiredCustomerId));
+
+        assertThatThrownBy(() -> journeyService.verifyPreSaleAssetOwnership(
+            "idem-expired-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            expiredAgentId,
+            expiredCaseId,
+            "SUP-MSF72",
+            "ACQ-EXP-" + suffix,
+            "RCPT-EXP-" + suffix
+        ))
+            .isInstanceOf(MandateViolationException.class)
+            .hasMessageContaining("expired");
+        assertThat(receiptRepository.findByCaseId(expiredCaseId)).isEmpty();
+        assertThat(caseRepository.findById(expiredCaseId).orElseThrow().isFinancierAssetOwned()).isFalse();
+        assertThat(auditLogRepository.findByEntityId(expiredCaseId))
+            .anyMatch(r -> "VERIFY_PRE_SALE_ASSET_OWNERSHIP".equals(r.eventType())
+                && AuditService.OUTCOME_DENIED.equals(r.outcome())
+                && expiredAgentId.equals(r.actorId()));
+
+        // 3. Whitespace-padded actorId is normalized consistently across authorization, audit, and idempotent replay
+        String normCaseId = "CASE-MSF76-NORM-" + suffix;
+        String normMandateId = "MND-MSF76-NORM-" + suffix;
+        String normCustomerId = "CUST-MSF76-NORM-" + suffix;
+        String normAgentId = "AGENT-MSF76-NORM-" + suffix;
+        mandateRepository.save(new AgentMandate(
+            normMandateId,
+            normAgentId,
+            normCustomerId,
+            Set.of("msf:murabaha:request", "msf:murabaha:schedule"),
+            20_000_000L,
+            50_000_000L,
+            "AED",
+            Set.of("VEHICLE"),
+            MANDATE_EXPIRY
+        ));
+        caseRepository.save(shariaApprovedCase(normCaseId, normMandateId, normCustomerId));
+
+        String normKey = "idem-norm-" + suffix;
+        MurabahaJourneyService.AssetOwnershipVerificationResult padded =
+            journeyService.verifyPreSaleAssetOwnership(
+                normKey,
+                UUID.randomUUID().toString(),
+                null,
+                "  " + normAgentId + "  ",
+                normCaseId,
+                "SUP-MSF72",
+                "ACQ-NORM-" + suffix,
+                "RCPT-NORM-" + suffix
+            );
+        MurabahaJourneyService.AssetOwnershipVerificationResult trimmedReplay =
+            journeyService.verifyPreSaleAssetOwnership(
+                normKey,
+                UUID.randomUUID().toString(),
+                null,
+                normAgentId,
+                normCaseId,
+                "SUP-MSF72",
+                "ACQ-NORM-" + suffix,
+                "RCPT-NORM-" + suffix
+            );
+        assertThat(padded.verified()).isTrue();
+        assertThat(trimmedReplay.receiptId()).isEqualTo(padded.receiptId());
+        assertThat(auditLogRepository.findByEntityId(normCaseId))
+            .anyMatch(r -> "VERIFY_PRE_SALE_ASSET_OWNERSHIP".equals(r.eventType())
+                && AuditService.OUTCOME_ALLOWED.equals(r.outcome())
+                && normAgentId.equals(r.actorId()));
+    }
+
     private MurabahaFinancingCase shariaApprovedCase(String caseId, String mandateId, String customerId) {
         MurabahaFinancingCase financingCase = MurabahaFinancingCase.request(
             caseId,
