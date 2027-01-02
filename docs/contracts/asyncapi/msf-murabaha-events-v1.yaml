@@ -20,6 +20,8 @@ channels:
         $ref: "#/components/messages/MurabahaRequestedEvent"
       murabahaShariaScreened:
         $ref: "#/components/messages/MurabahaShariaScreenedEvent"
+      murabahaAssetOwnershipVerified:
+        $ref: "#/components/messages/MurabahaAssetOwnershipVerifiedEvent"
       murabahaContractPrepared:
         $ref: "#/components/messages/MurabahaContractPreparedEvent"
       murabahaMarkupAmended:
@@ -43,6 +45,7 @@ operations:
     messages:
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaRequested"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaShariaScreened"
+      - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaAssetOwnershipVerified"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaContractPrepared"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaMarkupAmended"
       - $ref: "#/components/channels/amanahfiIslamicEvents/messages/murabahaContractSigned"
@@ -73,6 +76,7 @@ components:
           enum:
             - evt.msf.murabaha.requested.v1
             - evt.msf.murabaha.sharia-screened.v1
+            - evt.msf.murabaha.asset-ownership-verified.v1
             - evt.msf.murabaha.contract-prepared.v1
             - evt.msf.murabaha.markup-amended.v1
             - evt.msf.murabaha.contract-signed.v1
@@ -168,6 +172,51 @@ components:
           items:
             type: string
         evaluatedAt:
+          type: string
+          format: date-time
+    MurabahaAssetOwnershipVerifiedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - receiptId
+        - caseId
+        - mandateId
+        - supplierRef
+        - acquisitionRef
+        - ownershipEvidenceRef
+        - verified
+        - shariaRuleVersion
+        - receiptDigest
+        - verifiedAt
+      properties:
+        receiptId:
+          type: string
+          minLength: 1
+        caseId:
+          type: string
+          minLength: 1
+        mandateId:
+          type: string
+          minLength: 1
+        supplierRef:
+          type: string
+          minLength: 1
+        acquisitionRef:
+          type: string
+          minLength: 1
+        ownershipEvidenceRef:
+          type: string
+          minLength: 1
+        verified:
+          type: boolean
+          const: true
+        shariaRuleVersion:
+          type: string
+          minLength: 1
+        receiptDigest:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+        verifiedAt:
           type: string
           format: date-time
     MurabahaContractPreparedPayload:
@@ -453,6 +502,13 @@ components:
         $ref: "#/components/schemas/CloudEventsHeaders"
       payload:
         $ref: "#/components/schemas/MurabahaShariaScreenedPayload"
+    MurabahaAssetOwnershipVerifiedEvent:
+      name: evt.msf.murabaha.asset-ownership-verified.v1
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventsHeaders"
+      payload:
+        $ref: "#/components/schemas/MurabahaAssetOwnershipVerifiedPayload"
     MurabahaContractPreparedEvent:
       name: evt.msf.murabaha.contract-prepared.v1
       contentType: application/json

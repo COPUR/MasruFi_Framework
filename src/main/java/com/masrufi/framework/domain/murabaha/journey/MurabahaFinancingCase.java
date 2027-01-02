@@ -1,8 +1,12 @@
 package com.masrufi.framework.domain.murabaha.journey;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 
@@ -610,6 +614,112 @@ public class MurabahaFinancingCase {
         }
         return sum;
     }
+
+    /**
+     * Verifies and records pre-sale institution asset ownership receipt under the Sharia compliance gate
+     * (bay' ma la yamlik) before Murabaha contract sale/preparation (MSF-43).
+     */
+    public AssetOwnershipVerificationReceipt verifyPreSaleAssetOwnership(
+        ShariaBoardRuleCatalog catalog,
+        String verifiedSupplierRef,
+        String acquisitionRef,
+        String ownershipEvidenceRef,
+        Instant verifiedAt
+    ) {
+        Objects.requireNonNull(catalog, "catalog must not be null");
+        Objects.requireNonNull(verifiedAt, "verifiedAt must not be null");
+        if (status != MurabahaCaseStatus.SHARIA_APPROVED) {
+            throw new MurabahaStateConflictException(
+                "sharia_approval_required",
+                "Sharia screening must be APPROVED before verifying pre-sale asset ownership receipt"
+            );
+        }
+        if (verifiedSupplierRef == null || verifiedSupplierRef.isBlank()
+            || !verifiedSupplierRef.trim().equals(this.supplierRef)) {
+            throw new MurabahaStateConflictException(
+                "asset_ownership_supplier_mismatch",
+                "Verified supplier reference must match the Murabaha case supplier before sale"
+            );
+        }
+        if (acquisitionRef == null || acquisitionRef.isBlank()) {
+            throw new MurabahaStateConflictException(
+                "asset_ownership_receipt_required",
+                "Verified institution acquisition reference is required before Murabaha sale"
+            );
+        }
+        if (ownershipEvidenceRef == null || ownershipEvidenceRef.isBlank()) {
+            throw new MurabahaStateConflictException(
+                "asset_ownership_receipt_required",
+                "Verified institution asset ownership receipt evidence is required before Murabaha sale (bay' ma la yamlik)"
+            );
+        }
+
+        ShariaBoardRuleSet ruleSet = catalog.findByVersion(shariaRuleVersion)
+            .orElseThrow(() -> new ShariaComplianceException(
+                "Unknown Sharia board rule version: " + shariaRuleVersion
+            ));
+        if (ruleSet.boardApprovalStatus() != ShariaBoardRuleSet.BoardApprovalStatus.APPROVED) {
+            throw new ShariaComplianceException(
+                "Sharia rule version '" + shariaRuleVersion + "' is not APPROVED"
+            );
+        }
+        if (verifiedAt.isBefore(ruleSet.effectiveFrom())) {
+            throw new ShariaComplianceException(
+                "Sharia rule version '" + shariaRuleVersion + "' is not yet effective"
+            );
+        }
+
+        String trimmedAcq = acquisitionRef.trim();
+        String trimmedEvidence = ownershipEvidenceRef.trim();
+        recordFinancierAssetOwnership(true, trimmedAcq, trimmedEvidence, verifiedAt);
+
+        String canonical = caseId + "|" + supplierRef + "|" + trimmedAcq + "|" + trimmedEvidence
+            + "|" + shariaRuleVersion + "|" + verifiedAt;
+        String digest;
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            digest = HexFormat.of().formatHex(md.digest(canonical.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
+
+        return new AssetOwnershipVerificationReceipt(
+            caseId,
+            supplierRef,
+            trimmedAcq,
+            trimmedEvidence,
+            true,
+            shariaRuleVersion,
+            digest,
+            verifiedAt
+        );
+    }
+
+    /**
+     * Fail-closed Sharia compliance gate enforcing verified prior institution asset ownership receipt before sale.
+     */
+    public void assertVerifiedOwnershipReceiptForSale() {
+        if (!this.financierAssetOwned
+            || this.assetOwnershipEvidenceRef == null
+            || this.assetOwnershipEvidenceRef.isBlank()
+            || this.assetOwnershipRecordedAt == null) {
+            throw new MurabahaStateConflictException(
+                "asset_ownership_receipt_required",
+                "Verified institution asset ownership receipt is required prior to Murabaha sale (bay' ma la yamlik)"
+            );
+        }
+    }
+
+    public record AssetOwnershipVerificationReceipt(
+        String caseId,
+        String supplierRef,
+        String acquisitionRef,
+        String ownershipEvidenceRef,
+        boolean verified,
+        String shariaRuleVersion,
+        String receiptDigest,
+        Instant verifiedAt
+    ) {}
 
     public record PaidInstallmentOutcome(
         int installmentNumber,
