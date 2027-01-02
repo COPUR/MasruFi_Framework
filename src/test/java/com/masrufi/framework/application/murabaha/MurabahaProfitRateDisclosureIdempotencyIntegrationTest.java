@@ -30,7 +30,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 
-@SpringBootTest
+@SpringBootTest(properties = "masrufi.kill-switch.enabled=true")
 class MurabahaProfitRateDisclosureIdempotencyIntegrationTest {
 
     private static final Instant MANDATE_EXPIRY = Instant.parse("2028-12-31T00:00:00Z");
