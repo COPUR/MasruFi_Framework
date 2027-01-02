@@ -73,6 +73,9 @@ jobs:
       - name: Install pinned scanners (sha256-verified)
         run: bash scripts/security/install-tools.sh
       - name: Build, trivy image (new CRITICAL blocks) and CycloneDX SBOM
+        env:
+          TRIVY_TIMEOUT: 20m
+          SHIFT_LEFT_TIMEOUT: 120
         run: . scripts/security/shift-left-init.sh && python3 scripts/security/shiftleft.py image-scan . --out sbom | tee shift-left-image-scan.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

@@ -37,5 +37,5 @@ This section contains infrastructure diagrams, deployment configurations, and mo
 
 **Istio Service Mesh & Infrastructure Design**
 - **Architect**: the owner
-- **GitHub**: [@copur](https://github.com/copur)
+- **Maintainer**: Repository Maintainers
 - **Expertise**: Service Mesh, OAuth2.1 FAPI, Distributed Systems

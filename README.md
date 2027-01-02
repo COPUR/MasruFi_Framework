@@ -29,7 +29,7 @@ The table below reflects [`api-manifest.yaml`](api-manifest.yaml) and the reposi
 
 ## 4. Architecture Vision (BDAT)
 
-- **Vision last reviewed:** `2026-12-05 Asia/Dubai` — Business: pending `business-architect` formal sign-off (`MSF-15`); Data: pending `data-architect` sign-off; Application: `application-architect` (`MSF-15` delivery); Technology: pending `technology-architect` & `cicd-devsecops` sign-off. Next review due `2027-03-05` (90 days).
+- **Vision last reviewed:** `2026-12-05 UTC+4` — Business: pending `business-architect` formal sign-off (`MSF-15`); Data: pending `data-architect` sign-off; Application: `application-architect` (`MSF-15` delivery); Technology: pending `technology-architect` & `cicd-devsecops` sign-off. Next review due `2027-03-05` (90 days).
 - **Diagrams and specs:** [`docs/contracts/openapi/msf-murabaha-v1.yaml`](docs/contracts/openapi/msf-murabaha-v1.yaml), [`docs/contracts/asyncapi/msf-murabaha-events-v1.yaml`](docs/contracts/asyncapi/msf-murabaha-events-v1.yaml), and [`docs/`](docs).
 
 ```mermaid
@@ -78,7 +78,7 @@ flowchart LR
 - **KPIs:** Sharia Screening Pass/Reject Rate by `ruleVersion`, Mandate Cap/Revocation Block Count, HITL Signature Turnaround Time, Outbox Publish Confirmation Rate (`100%`), Idempotent Replay & Conflict Rate.
 - **Regulatory & Governance Notes:** Sharia compliance parameters must originate solely from human Sharia Supervisory Board resolutions (`boardApprovalStatus = APPROVED`). FAPI2 headers (`Authorization`, `DPoP`, `X-FAPI-Interaction-ID`) are enforced fail-closed at the HTTP security boundary.
 - **Requirements:** `MSF-15`, `MSF-J1`, `LN-19`, [`docs/contracts/openapi/msf-murabaha-v1.yaml`](docs/contracts/openapi/msf-murabaha-v1.yaml), [`docs/contracts/asyncapi/msf-murabaha-events-v1.yaml`](docs/contracts/asyncapi/msf-murabaha-events-v1.yaml).
-- **Business-depth rating:** `4 / 5` (Target `5 / 5`) — last reviewed `2026-12-05 Asia/Dubai` by `application-architect` (`MSF-15` delivery; formal `business-architect` and BDAT layer-owner sign-offs pending). Next pass due `2027-03-05`.
+- **Business-depth rating:** `4 / 5` (Target `5 / 5`) — last reviewed `2026-12-05 UTC+4` by `application-architect` (`MSF-15` delivery; formal `business-architect` and BDAT layer-owner sign-offs pending). Next pass due `2027-03-05`.
 
 ## Getting Started & Verification
 

@@ -1,6 +1,6 @@
 # MSF-17 Local Journey & Smoke Evidence
 
-- **Date (Asia/Dubai):** 2026-12-06 02:29 +04:00
+- **Date (UTC+4):** 2026-12-06 02:29 +04:00
 - **Repository / Branch / PR:** `COPUR/MasruFi_Framework` / `feat/msf-17-murabaha-proof-compose` ([PR #9](https://github.com/COPUR/MasruFi_Framework/pull/9))
 - **Verified Code SHA:** `1758110ab54224ef813d222a6d2e6fbdeccb4487` (+ clean-shell `e2e` packaging fix)
 - **Service Endpoint:** `http://127.0.0.1:18200/dashboard/` (`GET /actuator/health` -> `{"status":"UP"}`)

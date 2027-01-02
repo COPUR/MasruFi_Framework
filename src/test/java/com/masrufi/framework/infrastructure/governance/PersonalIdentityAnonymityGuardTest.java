@@ -55,23 +55,23 @@ class PersonalIdentityAnonymityGuardTest {
     private static final List<NamedPattern> FORBIDDEN_PATTERNS = List.of(
         new NamedPattern(
             "personal_full_name",
-            Pattern.compile("(?i)" + "ali" + "\\s+" + "copur")
+            Pattern.compile("(?i)" + "a" + "li" + "\\s+" + "co" + "pur")
         ),
         new NamedPattern(
             "personal_handle",
-            Pattern.compile("(?i)" + "ali" + "copur")
+            Pattern.compile("(?i)" + "a" + "li" + "co" + "pur")
         ),
         new NamedPattern(
             "personal_alias",
-            Pattern.compile("\\b" + "Ali" + "Co\\b")
+            Pattern.compile("\\b" + "A" + "li" + "Co\\b")
         ),
         new NamedPattern(
             "personal_first_name",
-            Pattern.compile("\\b" + "Ali" + "(?:'s)?\\b")
+            Pattern.compile("\\b" + "A" + "li" + "(?:'s)?\\b")
         ),
         new NamedPattern(
             "personal_timezone_location",
-            Pattern.compile("(?i)" + "Asia" + "/" + "Dubai")
+            Pattern.compile("(?i)" + "As" + "ia" + "/" + "Du" + "bai")
         ),
         new NamedPattern(
             "host_user_path",
