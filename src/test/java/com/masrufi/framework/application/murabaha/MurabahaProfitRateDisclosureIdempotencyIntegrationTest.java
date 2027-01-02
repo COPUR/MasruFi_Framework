@@ -530,6 +530,156 @@ class MurabahaProfitRateDisclosureIdempotencyIntegrationTest {
         );
     }
 
+    @Test
+    void enforcesMandateScopePolicyIdempotencyKeyNormalizationCaseIdValidationAndKillSwitchDeniedAudit() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String restrictedMandateId = "MND-MSF79-SCOPE-" + suffix;
+        String restrictedCaseId = "CASE-MSF79-SCOPE-" + suffix;
+        String restrictedAgentId = "AGENT-79-SCOPE-" + suffix;
+        String activeMandateId = "MND-MSF79-OK-" + suffix;
+        String activeCaseId = "CASE-MSF79-OK-" + suffix;
+        String activeAgentId = "AGENT-79-OK-" + suffix;
+        String customerId = "CUST-MSF79-" + suffix;
+
+        // 1. Delegated agent lacking msf:murabaha:contract scope fails closed with durable REQUIRES_NEW DENIED audit
+        mandateRepository.save(new AgentMandate(
+            restrictedMandateId,
+            restrictedAgentId,
+            customerId,
+            Set.of("msf:murabaha:request", "msf:murabaha:screen"),
+            20_000_000L,
+            50_000_000L,
+            "AED",
+            Set.of("VEHICLE"),
+            MANDATE_EXPIRY
+        ));
+        caseRepository.save(preparedCase(restrictedCaseId, restrictedMandateId, customerId));
+
+        assertThatThrownBy(() -> journeyService.discloseProfitRate(
+            "idem-scope-79-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            restrictedAgentId,
+            restrictedCaseId
+        ))
+            .isInstanceOf(MandateViolationException.class)
+            .hasMessageContaining("msf:murabaha:contract");
+        assertThat(disclosureRepository.findByCaseId(restrictedCaseId)).isEmpty();
+        assertThat(outboxRepository.findAll().stream()
+            .filter(e -> restrictedCaseId.equals(e.getPartitionKey())
+                && "evt.msf.murabaha.profit-rate-disclosed.v1".equals(e.getCeType()))
+            .count()).isZero();
+        assertThat(auditService.findAuditTrailForEntity(restrictedCaseId)).anyMatch(r ->
+            "DISCLOSE_PROFIT_RATE".equals(r.eventType())
+                && AuditService.OUTCOME_DENIED.equals(r.outcome())
+                && restrictedAgentId.equals(r.actorId())
+                && r.metadataJson().contains("mandate_policy_violation")
+        );
+
+        // 2. Blank or null caseId fails fast with IllegalArgumentException instead of DB lookup
+        assertThatThrownBy(() -> journeyService.discloseProfitRate(
+            "idem-blank-case-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            customerId,
+            "   "
+        ))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("caseId");
+        assertThatThrownBy(() -> journeyService.discloseProfitRate(
+            "idem-null-case-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            customerId,
+            null
+        ))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("caseId");
+
+        // 3. Overlong Idempotency-Key (> 128 chars) fails fast with IllegalArgumentException before DB write
+        mandateRepository.save(new AgentMandate(
+            activeMandateId,
+            activeAgentId,
+            customerId,
+            Set.of("msf:murabaha:request", "msf:murabaha:screen", "msf:murabaha:contract", "msf:murabaha:schedule"),
+            20_000_000L,
+            50_000_000L,
+            "AED",
+            Set.of("VEHICLE"),
+            MANDATE_EXPIRY
+        ));
+        caseRepository.save(preparedCase(activeCaseId, activeMandateId, customerId));
+        assertThatThrownBy(() -> journeyService.discloseProfitRate(
+            "k".repeat(129),
+            UUID.randomUUID().toString(),
+            null,
+            customerId,
+            activeCaseId
+        ))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("128");
+        assertThat(disclosureRepository.findByCaseId(activeCaseId)).isEmpty();
+
+        // 4. Whitespace-padded Idempotency-Key normalizes identically to trimmed key with zero duplicate outbox/version bump
+        String canonicalKey = "idem-ws-79-" + suffix;
+        MurabahaJourneyService.ProfitRateDisclosureResult first = journeyService.discloseProfitRate(
+            "  " + canonicalKey + "  ",
+            UUID.randomUUID().toString(),
+            null,
+            customerId,
+            activeCaseId
+        );
+        MurabahaJourneyService.ProfitRateDisclosureResult replay = journeyService.discloseProfitRate(
+            canonicalKey,
+            UUID.randomUUID().toString(),
+            null,
+            customerId,
+            activeCaseId
+        );
+        assertThat(replay.disclosureId()).isEqualTo(first.disclosureId());
+        assertThat(replay.disclosureDigest()).isEqualTo(first.disclosureDigest());
+        assertThat(replay.disclosedAt()).isEqualTo(first.disclosedAt());
+        assertThat(disclosureRepository.findByCaseId(activeCaseId).orElseThrow().getVersion()).isEqualTo(0L);
+        assertThat(outboxRepository.findAll().stream()
+            .filter(e -> activeCaseId.equals(e.getPartitionKey())
+                && "evt.msf.murabaha.profit-rate-disclosed.v1".equals(e.getCeType()))
+            .count()).isEqualTo(1L);
+
+        // 5. Engaged kill switch records durable REQUIRES_NEW DENIED audit for the target case
+        killSwitchService.engage(
+            "idem-ks-engage-79-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            "AUDITOR-79",
+            activeAgentId,
+            "MSF-79 kill-switch durable denied audit test"
+        );
+        try {
+            assertThatThrownBy(() -> journeyService.discloseProfitRate(
+                "idem-ks-audit-79-" + suffix,
+                UUID.randomUUID().toString(),
+                null,
+                activeAgentId,
+                activeCaseId
+            )).isInstanceOf(AgentKillSwitchEngagedException.class);
+            assertThat(auditService.findAuditTrailForEntity(activeCaseId)).anyMatch(r ->
+                "DISCLOSE_PROFIT_RATE".equals(r.eventType())
+                    && AuditService.OUTCOME_DENIED.equals(r.outcome())
+                    && activeAgentId.equals(r.actorId())
+                    && r.metadataJson().contains("agent_kill_switch_engaged")
+            );
+        } finally {
+            killSwitchService.release(
+                "idem-ks-release-79-" + suffix,
+                UUID.randomUUID().toString(),
+                null,
+                "AUDITOR-79",
+                activeAgentId,
+                "MSF-79 test cleanup"
+            );
+        }
+    }
+
     private MurabahaFinancingCase preparedCase(String caseId, String mandateId, String customerId) {
         MurabahaFinancingCase financingCase = MurabahaFinancingCase.request(
             caseId,
