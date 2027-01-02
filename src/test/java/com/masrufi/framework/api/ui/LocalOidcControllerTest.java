@@ -9,8 +9,11 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masrufi.framework.api.ui.LocalOidcController.LocalTokenRequest;
+import com.masrufi.framework.infrastructure.security.Fapi2SecurityProperties;
 import com.masrufi.framework.infrastructure.security.LocalOidcIssuerService;
 import com.masrufi.framework.infrastructure.security.LocalOidcIssuerService.IssuedToken;
+import com.masrufi.framework.infrastructure.security.LocalOidcProperties;
+import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -92,5 +95,49 @@ class LocalOidcControllerTest {
         );
         assertThat(badReq.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(badReq.getBody()).containsEntry("error", "invalid_request");
+    }
+
+    @Test
+    void discoveryRejectsNonLoopbackOrPoisonedHostHeaderAndFallsBackToLoopbackOrigin() {
+        LocalOidcProperties oidcProperties = new LocalOidcProperties();
+        oidcProperties.setAuthMode("local-issuer");
+        oidcProperties.setPublicBaseUrl("http://localhost:18200");
+        Fapi2SecurityProperties fapi2Properties = new Fapi2SecurityProperties();
+        fapi2Properties.setIssuer("http://localhost:18200");
+        fapi2Properties.setAudience("https://api.masrufi.example");
+
+        LocalOidcIssuerService realIssuer = new LocalOidcIssuerService(
+            oidcProperties,
+            fapi2Properties,
+            objectMapper,
+            Clock.systemUTC()
+        );
+        LocalOidcController controller = new LocalOidcController(realIssuer, objectMapper);
+
+        for (String poisonedHost : List.of(
+            "evil.attacker.example",
+            "127.0.0.1@evil.example",
+            "localhost:18200/evil?x=1",
+            "localhost:18200\r\nX-Injected: 1"
+        )) {
+            MockHttpServletRequest poisonedRequest = new MockHttpServletRequest("GET", "/.well-known/openid-configuration");
+            poisonedRequest.setScheme("http");
+            poisonedRequest.addHeader("Host", poisonedHost);
+            ResponseEntity<Map<String, Object>> response = controller.discovery(poisonedRequest);
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(response.getBody())
+                .as("Host '%s' must not poison OIDC discovery endpoints", poisonedHost)
+                .containsEntry("token_endpoint", "http://localhost:18200/oauth/token")
+                .containsEntry("jwks_uri", "http://localhost:18200/jwks.json");
+        }
+
+        MockHttpServletRequest validLoopback = new MockHttpServletRequest("GET", "/.well-known/openid-configuration");
+        validLoopback.setScheme("http");
+        validLoopback.addHeader("Host", "127.0.0.1:18200");
+        ResponseEntity<Map<String, Object>> loopbackResponse = controller.discovery(validLoopback);
+        assertThat(loopbackResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(loopbackResponse.getBody())
+            .containsEntry("token_endpoint", "http://127.0.0.1:18200/oauth/token")
+            .containsEntry("jwks_uri", "http://127.0.0.1:18200/jwks.json");
     }
 }

@@ -148,6 +148,53 @@ class PersonalIdentityAnonymityGuardTest {
             .isZero();
     }
 
+    @Test
+    void dockerfilePinsAllBaseImagesRunsNonRootAndDeclaresHealthcheck() throws IOException {
+        Path dockerfile = Path.of("Dockerfile");
+        assertThat(dockerfile).exists();
+        List<String> lines = Files.readAllLines(dockerfile, StandardCharsets.UTF_8);
+        List<String> fromLines = lines.stream()
+            .map(String::trim)
+            .filter(line -> line.toUpperCase(Locale.ROOT).startsWith("FROM "))
+            .toList();
+        assertThat(fromLines).isNotEmpty();
+        for (String fromLine : fromLines) {
+            assertThat(fromLine)
+                .as("Dockerfile FROM stage must pin image by immutable @sha256 digest: %s", fromLine)
+                .contains("@sha256:");
+        }
+        String content = String.join("\n", lines);
+        assertThat(content).contains("USER nonroot:nonroot");
+        assertThat(content).contains("STOPSIGNAL SIGTERM");
+        assertThat(content)
+            .as("Dockerfile must declare HEALTHCHECK invoking --healthcheck (Trivy DS-0026)")
+            .contains("HEALTHCHECK")
+            .contains("--healthcheck");
+    }
+
+    @Test
+    void kubernetesConfigMapParameterizesPortsAndAvoidsTrivySensitivePortKeys() throws IOException {
+        Path configMap = Path.of("docs/deployment/kubernetes/configmap.yaml");
+        assertThat(configMap).exists();
+        String content = Files.readString(configMap, StandardCharsets.UTF_8);
+        assertThat(content).contains("port: ${PORT:8000}");
+        assertThat(content).contains("port: ${MANAGEMENT_SERVER_PORT:8080}");
+        assertThat(content).doesNotContain("database.port:");
+        assertThat(content).doesNotContain("redis.port:");
+    }
+
+    @Test
+    void containerHealthProbeIsExtractedOutsideJacocoExcludedApplicationClass() {
+        assertThat(
+            org.springframework.util.ClassUtils.isPresent(
+                "com.masrufi.framework.infrastructure.health.ContainerHealthProbe",
+                getClass().getClassLoader()
+            )
+        )
+            .as("Health probe logic must live in JaCoCo-measured ContainerHealthProbe class")
+            .isTrue();
+    }
+
     private static boolean containsNullByte(byte[] bytes) {
         int limit = Math.min(bytes.length, 4096);
         for (int i = 0; i < limit; i++) {
