@@ -1,7 +1,9 @@
 package com.masrufi.framework.infrastructure.persistence.waterfall;
 
+import com.masrufi.framework.infrastructure.persistence.audit.ComplianceAuditEntityListener;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EntityListeners;
 import jakarta.persistence.Id;
 import jakarta.persistence.PostLoad;
 import jakarta.persistence.PostPersist;
@@ -13,6 +15,7 @@ import java.time.LocalDate;
 import org.springframework.data.domain.Persistable;
 
 @Entity
+@EntityListeners(ComplianceAuditEntityListener.class)
 @Table(name = "msf_payment_waterfall_ledger")
 public class PaymentWaterfallLedgerJpaEntity implements Persistable<String> {
 

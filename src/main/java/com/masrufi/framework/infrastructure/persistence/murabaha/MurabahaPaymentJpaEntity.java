@@ -1,12 +1,15 @@
 package com.masrufi.framework.infrastructure.persistence.murabaha;
 
+import com.masrufi.framework.infrastructure.persistence.audit.ComplianceAuditEntityListener;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EntityListeners;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
 
 @Entity
+@EntityListeners(ComplianceAuditEntityListener.class)
 @Table(name = "msf_murabaha_payments")
 public class MurabahaPaymentJpaEntity {
 

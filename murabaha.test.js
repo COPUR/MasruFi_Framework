@@ -12,7 +12,7 @@ describe('Murabaha: Cryptocurrency Purchase Use Case', function() {
     // for a total price of 55,000 USDC, to be paid in 12 monthly installments.
 
     const contractSpecification = {
-        customer: { id: 'cust-123', name: 'Ali Copur' },
+        customer: { id: 'cust-123', name: 'Sample Customer' },
         asset: {
             type: 'Cryptocurrency',
             name: 'Bitcoin',

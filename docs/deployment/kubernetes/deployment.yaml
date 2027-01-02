@@ -9,10 +9,9 @@ metadata:
     app.kubernetes.io/version: "1.0.0"
     app.kubernetes.io/component: application
     app.kubernetes.io/part-of: masrufi-islamic-finance
-    app.kubernetes.io/managed-by: helm
+    app.kubernetes.io/managed-by: kubectl
   annotations:
-    deployment.kubernetes.io/revision: "1"
-    description: "MasruFi Islamic Finance Framework application deployment"
+    description: "MasruFi Islamic Finance Framework application deployment (Java 25 distroless, multi-arch)"
 spec:
   replicas: 3
   strategy:
@@ -35,33 +34,27 @@ spec:
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/path: "/actuator/prometheus"
-        prometheus.io/port: "8000"
-        co.elastic.logs/enabled: "true"
-        co.elastic.logs/multiline.pattern: '^\d{4}-\d{2}-\d{2}'
-        co.elastic.logs/multiline.negate: "true"
-        co.elastic.logs/multiline.match: "after"
+        prometheus.io/port: "8080"
     spec:
       serviceAccountName: masrufi-framework-sa
       automountServiceAccountToken: false
-      
-      # Security context
+
       securityContext:
         runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
-        fsGroup: 1000
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
-      
-      # Init containers for dependency checks
+
       initContainers:
       - name: wait-for-postgres
-        image: postgres:17.11-alpine
+        image: postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
         command:
         - sh
         - -c
         - |
-          until pg_isready -h $DATABASE_HOST -p $DATABASE_PORT -U $DATABASE_USER; do
+          until pg_isready -h "$DATABASE_HOST" -p "$DATABASE_PORT" -U "$DATABASE_USER"; do
             echo "Waiting for PostgreSQL..."
             sleep 2
           done
@@ -73,15 +66,19 @@ spec:
               name: masrufi-framework-config
               key: database.host
         - name: DATABASE_PORT
-          valueFrom:
-            configMapKeyRef:
-              name: masrufi-framework-config
-              key: database.port
+          value: "5432"
         - name: DATABASE_USER
           valueFrom:
             secretKeyRef:
               name: masrufi-framework-secrets
               key: database.username
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 200m
+            memory: 128Mi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -89,15 +86,18 @@ spec:
             - ALL
           readOnlyRootFilesystem: true
           runAsNonRoot: true
-          runAsUser: 1000
-      
+          runAsUser: 65532
+          runAsGroup: 65532
+          seccompProfile:
+            type: RuntimeDefault
+
       - name: wait-for-redis
-        image: redis:8.6.3-alpine
+        image: redis:8.6.9-alpine@sha256:3e3576123ca0856a7060fae01421178e45f9965ebff00b012a934b2f34995e00
         command:
         - sh
         - -c
         - |
-          until redis-cli -h $REDIS_HOST -p $REDIS_PORT ping; do
+          until redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" ping; do
             echo "Waiting for Redis..."
             sleep 2
           done
@@ -109,10 +109,14 @@ spec:
               name: masrufi-framework-config
               key: redis.host
         - name: REDIS_PORT
-          valueFrom:
-            configMapKeyRef:
-              name: masrufi-framework-config
-              key: redis.port
+          value: "6379"
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 200m
+            memory: 128Mi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -120,13 +124,16 @@ spec:
             - ALL
           readOnlyRootFilesystem: true
           runAsNonRoot: true
-          runAsUser: 1000
-      
+          runAsUser: 65532
+          runAsGroup: 65532
+          seccompProfile:
+            type: RuntimeDefault
+
       containers:
       - name: masrufi-framework-app
         image: ghcr.io/copur/masrufi-framework:1.0.0
         imagePullPolicy: IfNotPresent
-        
+
         ports:
         - name: http
           containerPort: 8000
@@ -134,96 +141,90 @@ spec:
         - name: management
           containerPort: 8080
           protocol: TCP
-        
-        # Environment variables
+
         env:
         - name: SPRING_PROFILES_ACTIVE
           value: "production,kubernetes"
-        - name: SERVER_PORT
+        - name: PORT
           value: "8000"
         - name: MANAGEMENT_SERVER_PORT
           value: "8080"
-        - name: JVM_OPTS
-          value: "-Xms512m -Xmx1g -XX:+UseG1GC -XX:+UseStringDeduplication"
         - name: JAVA_TOOL_OPTIONS
-          value: "-Dspring.aop.proxy-target-class=false -Djava.security.egd=file:/dev/./urandom"
-        
-        # Database configuration
+          valueFrom:
+            configMapKeyRef:
+              name: masrufi-framework-config
+              key: java.opts
+
         - name: DATABASE_URL
           valueFrom:
             secretKeyRef:
               name: masrufi-framework-secrets
               key: database.url
-        - name: PGUSER
+        - name: DATABASE_USERNAME
           valueFrom:
             secretKeyRef:
               name: masrufi-framework-secrets
               key: database.username
-        - name: PGPASSWORD
+        - name: DATABASE_PASSWORD
           valueFrom:
             secretKeyRef:
               name: masrufi-framework-secrets
               key: database.password
-        
-        # Redis configuration
-        - name: SPRING_DATA_REDIS_HOST
+
+        - name: REDIS_HOST
           valueFrom:
             configMapKeyRef:
               name: masrufi-framework-config
               key: redis.host
-        - name: SPRING_DATA_REDIS_PORT
-          valueFrom:
-            configMapKeyRef:
-              name: masrufi-framework-config
-              key: redis.port
-        
-        # Kafka configuration
-        - name: SPRING_KAFKA_BOOTSTRAP_SERVERS
+        - name: REDIS_PORT
+          value: "6379"
+
+        - name: KAFKA_BOOTSTRAP_SERVERS
           valueFrom:
             configMapKeyRef:
               name: masrufi-framework-config
               key: kafka.bootstrap-servers
-        
-        # FAPI 2.0 Asymmetric JWS & RFC 9449 DPoP configuration
-        - name: MASRUFI_SECURITY_FAPI2_ISSUER
+
+        - name: AUTH_MODE
+          value: "external"
+        - name: FAPI2_ISSUER
           valueFrom:
             configMapKeyRef:
               name: masrufi-framework-config
               key: fapi2.issuer
-        - name: MASRUFI_SECURITY_FAPI2_AUDIENCE
+        - name: FAPI2_AUDIENCE
           valueFrom:
             configMapKeyRef:
               name: masrufi-framework-config
               key: fapi2.audience
-        - name: MASRUFI_SECURITY_FAPI2_PUBLIC_KEYS_JSON
+        - name: FAPI2_PUBLIC_KEYS_JSON
           valueFrom:
             secretKeyRef:
               name: masrufi-framework-secrets
               key: fapi2.public-keys-json
-        
-        # Health check endpoints
+
         livenessProbe:
           httpGet:
             path: /actuator/health/liveness
             port: management
             scheme: HTTP
-          initialDelaySeconds: 120
+          initialDelaySeconds: 60
           periodSeconds: 30
           timeoutSeconds: 5
           failureThreshold: 3
           successThreshold: 1
-        
+
         readinessProbe:
           httpGet:
             path: /actuator/health/readiness
             port: management
             scheme: HTTP
-          initialDelaySeconds: 30
+          initialDelaySeconds: 20
           periodSeconds: 10
           timeoutSeconds: 5
           failureThreshold: 3
           successThreshold: 1
-        
+
         startupProbe:
           httpGet:
             path: /actuator/health
@@ -234,8 +235,7 @@ spec:
           timeoutSeconds: 5
           failureThreshold: 30
           successThreshold: 1
-        
-        # Resource requirements
+
         resources:
           requests:
             cpu: 250m
@@ -243,8 +243,7 @@ spec:
           limits:
             cpu: 1000m
             memory: 2Gi
-        
-        # Security context for container
+
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -252,60 +251,40 @@ spec:
             - ALL
           readOnlyRootFilesystem: true
           runAsNonRoot: true
-          runAsUser: 1000
-          runAsGroup: 1000
-        
-        # Volume mounts
+          runAsUser: 65532
+          runAsGroup: 65532
+          seccompProfile:
+            type: RuntimeDefault
+
         volumeMounts:
         - name: tmp
           mountPath: /tmp
-        - name: logs
-          mountPath: /app/logs
         - name: config-volume
           mountPath: /app/config
           readOnly: true
-        - name: secrets-volume
-          mountPath: /app/secrets
-          readOnly: true
-        
-        # Lifecycle hooks
+
         lifecycle:
           preStop:
-            exec:
-              command:
-              - sh
-              - -c
-              - sleep 15
-      
-      # Volumes
+            sleep:
+              seconds: 15
+
       volumes:
       - name: tmp
         emptyDir:
           sizeLimit: 1Gi
-      - name: logs
-        emptyDir:
-          sizeLimit: 2Gi
       - name: config-volume
         configMap:
           name: masrufi-framework-config
           defaultMode: 0444
-      - name: secrets-volume
-        secret:
-          secretName: masrufi-framework-secrets
-          defaultMode: 0400
-      
-      # Pod settings
+
       restartPolicy: Always
       terminationGracePeriodSeconds: 30
       dnsPolicy: ClusterFirst
-      
-      # Node selection and tolerations
+
       nodeSelector:
-        kubernetes.io/arch: amd64
-        node-type: application
-      
+        kubernetes.io/os: linux
+
       affinity:
-        # Pod anti-affinity to spread pods across nodes
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
           - weight: 100
@@ -317,26 +296,8 @@ spec:
                   values:
                   - masrufi-framework
               topologyKey: kubernetes.io/hostname
-        
-        # Node affinity for application nodes
-        nodeAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-          - weight: 100
-            preference:
-              matchExpressions:
-              - key: node-type
-                operator: In
-                values:
-                - application
-      
-      tolerations:
-      - key: "application-workload"
-        operator: "Equal"
-        value: "true"
-        effect: "NoSchedule"
 
 ---
-# Horizontal Pod Autoscaler
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -380,7 +341,6 @@ spec:
         periodSeconds: 15
 
 ---
-# Pod Disruption Budget
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:

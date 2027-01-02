@@ -1,5 +1,5 @@
 {
-  "_doc": "Release gates per family for score.py. true = met, false = not met, null = unknown (treated as not met). Snapshot 5 Dec 2026 ~14:00 Asia/Dubai from test-status-report.md and watch-state.json dependabot_seen (critical alerts last seen 11:58; may include alerts fixed since). The Orchestrator must refresh this file from CI on every run.",
+  "_doc": "Release gates per family for score.py. true = met, false = not met, null = unknown (treated as not met). Snapshot 5 Dec 2026 ~14:00 UTC+4 from test-status-report.md and watch-state.json dependabot_seen (critical alerts last seen 11:58; may include alerts fixed since). The Orchestrator must refresh this file from CI on every run.",
   "opf":   {"ci_green": true,  "coverage_85": true,  "no_critical_dependabot": true,
             "evidence": "MVP repos consent-auth-service, retail-data-personal-financial, initiation-settlement, recurring-mandates, payee-verification: CI green, JaCoCo gate >=85%, 0 critical alerts seen"},
   "cbdc":  {"ci_green": true,  "coverage_85": false, "no_critical_dependabot": false,

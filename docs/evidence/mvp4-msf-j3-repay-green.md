@@ -12,7 +12,7 @@
 
 ## 2. Red-Phase Baseline & Locked Grader Integrity
 - **Red Baseline Commit:** `1ee8662aa83e6b274d474642cee2950be5f39277` (Cucumber `5 failed`, UI `Missing #payInstalmentBtn`).
-- **Red Baseline Log:** `/Users/alicopur/grok-handover/orders/mvp4-MSF-J3-REPAY-baseline-red.log`
+- **Red Baseline Log:** `<agent-home>/grok-handover/orders/mvp4-MSF-J3-REPAY-baseline-red.log`
 - **Locked Grader Verification (`shasum -a 256 -c .eval.sha256` -> 8/8 `OK`):**
   - `3369e8232b36e1c07009e5a07323392b97240691bdf4213f859a52399295a5fc  src/test/resources/features/msf/06_msf_j3_repay.feature`
   - `7cd7b331423058b3c4d827b1a810be86f669319296ed4c57912bcf2b94afe847  src/test/java/com/masrufi/framework/acceptance/MsfJ3RepaySteps.java`

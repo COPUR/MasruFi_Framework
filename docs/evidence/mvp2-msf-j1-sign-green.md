@@ -12,7 +12,7 @@
 1. **MVP-2 Journey (`MSF-J1-SIGN`):**
    - Command:
      ```bash
-     cd /Users/alicopur/grok-handover/worktrees/msf-mvp2 && BASE_URL=http://127.0.0.1:18200 AUTH_CREDS_FILE=/Users/alicopur/grok-handover/deploy/msf-deliverable/operator.credentials node e2e/msf-j1-sign.mjs
+     cd <agent-home>/grok-handover/worktrees/msf-mvp2 && BASE_URL=http://127.0.0.1:18200 AUTH_CREDS_FILE=<agent-home>/grok-handover/deploy/msf-deliverable/operator.credentials node e2e/msf-j1-sign.mjs
      ```
    - Result: **6/6 PASS** (`0 -> 1`), exit code `0`
    - Verified flows:
@@ -25,7 +25,7 @@
 2. **MVP-1 Regression Journey:**
    - Command:
      ```bash
-     cd /Users/alicopur/grok-handover/worktrees/msf-mvp2 && BASE_URL=http://127.0.0.1:18200 AUTH_CREDS_FILE=/Users/alicopur/grok-handover/deploy/msf-deliverable/operator.credentials node e2e/murabaha-journey.mjs
+     cd <agent-home>/grok-handover/worktrees/msf-mvp2 && BASE_URL=http://127.0.0.1:18200 AUTH_CREDS_FILE=<agent-home>/grok-handover/deploy/msf-deliverable/operator.credentials node e2e/murabaha-journey.mjs
      ```
    - Result: **7/7 PASS**, exit code `0`
 

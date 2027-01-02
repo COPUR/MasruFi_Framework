@@ -1,6 +1,6 @@
 # MSF-17 Local Journey & Smoke Evidence
 
-- **Date (Asia/Dubai):** 2026-12-06 02:29 +04:00
+- **Date (UTC+4):** 2026-12-06 02:29 +04:00
 - **Repository / Branch / PR:** `COPUR/MasruFi_Framework` / `feat/msf-17-murabaha-proof-compose` ([PR #9](https://github.com/COPUR/MasruFi_Framework/pull/9))
 - **Verified Code SHA:** `1758110ab54224ef813d222a6d2e6fbdeccb4487` (+ clean-shell `e2e` packaging fix)
 - **Service Endpoint:** `http://127.0.0.1:18200/dashboard/` (`GET /actuator/health` -> `{"status":"UP"}`)
@@ -9,9 +9,9 @@
 ## 1. Live Browser UI + FAPI2/DPoP Journey Smoke (`e2e/murabaha-journey.mjs`)
 
 - **Clean-shell install (once per worktree):**
-  `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm --prefix /Users/alicopur/grok-handover/worktrees/msf-proof/e2e ci --no-audit --no-fund`
+  `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm --prefix <agent-home>/grok-handover/worktrees/msf-proof/e2e ci --no-audit --no-fund`
 - **Clean-shell journey command (verified from `/tmp` with `env -i PATH="$PATH" HOME="$HOME"`):**
-  `BASE_URL=http://127.0.0.1:18200 AUTH_CREDS_FILE=/Users/alicopur/grok-handover/deploy/msf-deliverable/operator.credentials node /Users/alicopur/grok-handover/worktrees/msf-proof/e2e/murabaha-journey.mjs`
+  `BASE_URL=http://127.0.0.1:18200 AUTH_CREDS_FILE=<agent-home>/grok-handover/deploy/msf-deliverable/operator.credentials node <agent-home>/grok-handover/worktrees/msf-proof/e2e/murabaha-journey.mjs`
 - **Result:** **7/7 PASS** (`0` failed, exit `0`, artifact: `docs/evidence/msf-17-smoke-result.json`)
 - **Steps verified against live Docker Compose stack (`msf-dev-app-1`, `msf-dev-postgres-1`, `msf-dev-redis-1`):**
   1. `J1_same_origin_dashboard`: `url=http://127.0.0.1:18200/dashboard/ health=Health: UP`
