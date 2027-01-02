@@ -288,6 +288,31 @@ public class MurabahaJourneyController {
     }
 
     @PostMapping(
+        path = "/murabaha/requests/{caseId}/profit-rate-disclosure",
+        produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    @PreAuthorize("hasAnyRole('MSF_AGENT', 'MSF_CUSTOMER', 'HUMAN_SIGNER')")
+    public ResponseEntity<MurabahaJourneyDtos.ProfitRateDisclosureResponse> discloseProfitRate(
+        Authentication authentication,
+        @PathVariable("caseId") String caseId,
+        @RequestHeader("X-FAPI-Interaction-ID") String fapiInteractionId,
+        @RequestHeader("Idempotency-Key") String idempotencyKey,
+        @RequestHeader(value = "traceparent", required = false) String traceparent
+    ) {
+        HttpHeaders headers = correlationHeaders(fapiInteractionId, traceparent);
+        MurabahaJourneyService.ProfitRateDisclosureResult disclosed = journeyService.discloseProfitRate(
+            idempotencyKey,
+            fapiInteractionId,
+            headers.getFirst("traceparent"),
+            authentication.getName(),
+            caseId
+        );
+        return ResponseEntity.ok()
+            .headers(headers)
+            .body(MurabahaJourneyDtos.ProfitRateDisclosureResponse.from(disclosed));
+    }
+
+    @PostMapping(
         path = "/murabaha/requests/{caseId}/sign",
         consumes = MediaType.APPLICATION_JSON_VALUE,
         produces = MediaType.APPLICATION_JSON_VALUE

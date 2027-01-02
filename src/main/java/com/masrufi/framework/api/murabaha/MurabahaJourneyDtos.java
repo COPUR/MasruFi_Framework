@@ -213,6 +213,40 @@ public final class MurabahaJourneyDtos {
         }
     }
 
+    public record ProfitRateDisclosureResponse(
+        String disclosureId,
+        String caseId,
+        long costPriceMinor,
+        long markupMinor,
+        long totalSaleMinor,
+        long profitRateBps,
+        String currency,
+        String shariaRuleVersion,
+        boolean assetOwnershipVerified,
+        boolean immutableBeforeAcceptance,
+        String disclosureDigest,
+        Instant disclosedAt
+    ) {
+        public static ProfitRateDisclosureResponse from(
+            com.masrufi.framework.application.murabaha.MurabahaJourneyService.ProfitRateDisclosureResult r
+        ) {
+            return new ProfitRateDisclosureResponse(
+                r.disclosureId(),
+                r.caseId(),
+                r.costPriceMinor(),
+                r.markupMinor(),
+                r.totalSaleMinor(),
+                r.profitRateBps(),
+                r.currency(),
+                r.shariaRuleVersion(),
+                r.assetOwnershipVerified(),
+                r.immutableBeforeAcceptance(),
+                r.disclosureDigest(),
+                r.disclosedAt()
+            );
+        }
+    }
+
     public record MurabahaCaseResponse(
         String caseId,
         String mandateId,

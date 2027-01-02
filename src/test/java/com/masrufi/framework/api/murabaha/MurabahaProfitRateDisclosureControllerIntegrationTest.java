@@ -211,7 +211,8 @@ class MurabahaProfitRateDisclosureControllerIntegrationTest {
                 .header("DPoP", buildDpopProof("POST", BASE_HOST + pathA, customerToken, CUSTOMER_DPOP_KEY))
                 .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString()))
             .andExpect(status().isBadRequest())
-            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+            .andExpect(content().string(containsString("missing_idempotency_key")));
 
         mockMvc.perform(post(pathA)
                 .header("Authorization", "DPoP " + customerToken)
@@ -220,7 +221,7 @@ class MurabahaProfitRateDisclosureControllerIntegrationTest {
                 .header("Idempotency-Key", "k".repeat(129)))
             .andExpect(status().isBadRequest())
             .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-            .andExpect(content().string(containsString("invalid_request")));
+            .andExpect(content().string(containsString("invalid_idempotency_key")));
 
         // 4. Authorized MSF_CUSTOMER -> 200 OK with strict OpenAPI 3.1.0 response schema validation
         String sharedKey = "idem-http-79-" + suffix;

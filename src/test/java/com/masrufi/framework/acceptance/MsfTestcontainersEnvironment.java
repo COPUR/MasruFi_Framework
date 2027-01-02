@@ -52,7 +52,8 @@ public final class MsfTestcontainersEnvironment {
         .withNetwork(NETWORK)
         .withNetworkAliases("msf-kafka")
         .withEnv("KAFKA_HEAP_OPTS", "-Xmx384m -Xms256m")
-        .withStartupTimeout(Duration.ofSeconds(180));
+        .withStartupTimeout(Duration.ofSeconds(180))
+        .withStartupAttempts(3);
 
     @SuppressWarnings("resource")
     private static final GenericContainer<?> REDIS = new GenericContainer<>(

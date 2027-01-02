@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.masrufi.framework.application.audit.AuditService;
 import com.masrufi.framework.application.audit.SecretRedactor;
 import com.masrufi.framework.application.idempotency.IdempotencyProperties;
+import com.masrufi.framework.domain.murabaha.journey.AgentKillSwitchEngagedException;
 import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
 import com.masrufi.framework.domain.murabaha.journey.MandateViolationException;
 import com.masrufi.framework.domain.murabaha.journey.MurabahaCaseNotFoundException;
@@ -1063,6 +1064,7 @@ public class MurabahaJourneyService {
 
     private static final String PROFIT_RATE_DISCLOSURE_SCOPE_PREFIX = "msf:profit-disc:";
     private static final int MAX_IDEMPOTENCY_SCOPE_LENGTH = 64;
+    private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;
 
     /**
      * Builds a deterministic idempotency scope bounded to the durable store's 64-character column limit
@@ -1093,24 +1095,53 @@ public class MurabahaJourneyService {
         String validTraceparent = resolveTraceparent(traceparent);
         String idempotencyScope = profitRateDisclosureIdempotencyScope(actorId);
         String normalizedActorId = actorId.trim();
-        String normalizedCaseId = caseId == null ? "" : caseId.trim();
+        if (caseId == null || caseId.isBlank()) {
+            throw new IllegalArgumentException("caseId must not be blank");
+        }
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new IllegalArgumentException("Idempotency-Key must not be blank");
+        }
+        String normalizedIdempotencyKey = idempotencyKey.trim();
+        if (normalizedIdempotencyKey.length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
+            throw new IllegalArgumentException(
+                "Idempotency-Key must not exceed " + MAX_IDEMPOTENCY_KEY_LENGTH + " characters"
+            );
+        }
+        String normalizedCaseId = caseId.trim();
         if (killSwitchService != null) {
-            killSwitchService.assertAgentAllowed(normalizedActorId);
+            try {
+                killSwitchService.assertAgentAllowed(normalizedActorId);
+            } catch (AgentKillSwitchEngagedException ex) {
+                recordDurableDeniedDisclosureAudit(
+                    normalizedCaseId,
+                    "kill-switch",
+                    normalizedActorId,
+                    "AGENT",
+                    "unknown",
+                    "agent_kill_switch_engaged",
+                    ex.getMessage(),
+                    fapiInteractionId,
+                    validTraceparent
+                );
+                throw ex;
+            }
         }
         String fp = IdempotencyStore.fingerprint(
             "profit-rate-disclosure:" + normalizedActorId + "|" + normalizedCaseId
         );
         return idempotencyStore.executeScoped(
             idempotencyScope,
-            idempotencyKey,
+            normalizedIdempotencyKey,
             fp,
             ProfitRateDisclosureResult.class,
             () -> {
                 MurabahaFinancingCase financingCase = requireCaseForUpdate(normalizedCaseId);
-                AgentMandate mandate = mandateRepository.findById(financingCase.getMandateId())
-                    .orElseThrow(() -> new MandateViolationException("Mandate not found: " + financingCase.getMandateId()));
                 Instant now = clock.instant();
                 boolean isCustomer = Objects.equals(normalizedActorId, financingCase.getCustomerId());
+                AgentMandate mandate = (isCustomer
+                    ? mandateRepository.findById(financingCase.getMandateId())
+                    : mandateRepository.findByIdForUpdate(financingCase.getMandateId()))
+                    .orElseThrow(() -> new MandateViolationException("Mandate not found: " + financingCase.getMandateId()));
                 boolean isMandateAgent = Objects.equals(normalizedActorId, mandate.getAgentId());
                 if (!isCustomer && !isMandateAgent) {
                     recordDurableDeniedDisclosureAudit(
@@ -1128,37 +1159,62 @@ public class MurabahaJourneyService {
                         "Caller is not authorized to disclose profit rate for case: " + normalizedCaseId
                     );
                 }
-                if (!isCustomer && mandate.isRevoked()) {
-                    recordDurableDeniedDisclosureAudit(
-                        normalizedCaseId,
-                        financingCase.getMandateId(),
-                        normalizedActorId,
-                        "AGENT",
-                        financingCase.getShariaRuleVersion(),
-                        "mandate_revoked",
-                        "Mandate has been revoked: " + mandate.getMandateId(),
-                        fapiInteractionId,
-                        validTraceparent
-                    );
-                    throw new MandateViolationException(
-                        "Mandate has been revoked: " + mandate.getMandateId()
-                    );
-                }
-                if (!isCustomer && now.isAfter(mandate.getExpiresAt())) {
-                    recordDurableDeniedDisclosureAudit(
-                        normalizedCaseId,
-                        financingCase.getMandateId(),
-                        normalizedActorId,
-                        "AGENT",
-                        financingCase.getShariaRuleVersion(),
-                        "mandate_expired",
-                        "Mandate expired at " + mandate.getExpiresAt(),
-                        fapiInteractionId,
-                        validTraceparent
-                    );
-                    throw new MandateViolationException(
-                        "Mandate expired at " + mandate.getExpiresAt()
-                    );
+                if (!isCustomer) {
+                    if (mandate.isRevoked()) {
+                        recordDurableDeniedDisclosureAudit(
+                            normalizedCaseId,
+                            financingCase.getMandateId(),
+                            normalizedActorId,
+                            "AGENT",
+                            financingCase.getShariaRuleVersion(),
+                            "mandate_revoked",
+                            "Mandate has been revoked: " + mandate.getMandateId(),
+                            fapiInteractionId,
+                            validTraceparent
+                        );
+                        throw new MandateViolationException(
+                            "Mandate has been revoked: " + mandate.getMandateId()
+                        );
+                    }
+                    if (now.isAfter(mandate.getExpiresAt())) {
+                        recordDurableDeniedDisclosureAudit(
+                            normalizedCaseId,
+                            financingCase.getMandateId(),
+                            normalizedActorId,
+                            "AGENT",
+                            financingCase.getShariaRuleVersion(),
+                            "mandate_expired",
+                            "Mandate expired at " + mandate.getExpiresAt(),
+                            fapiInteractionId,
+                            validTraceparent
+                        );
+                        throw new MandateViolationException(
+                            "Mandate expired at " + mandate.getExpiresAt()
+                        );
+                    }
+                    try {
+                        mandate.authorize(
+                            "msf:murabaha:contract",
+                            financingCase.getCustomerId(),
+                            financingCase.getAssetCategory(),
+                            0L,
+                            financingCase.getCurrency(),
+                            now
+                        );
+                    } catch (MandateViolationException ex) {
+                        recordDurableDeniedDisclosureAudit(
+                            normalizedCaseId,
+                            financingCase.getMandateId(),
+                            normalizedActorId,
+                            "AGENT",
+                            financingCase.getShariaRuleVersion(),
+                            "mandate_policy_violation",
+                            ex.getMessage(),
+                            fapiInteractionId,
+                            validTraceparent
+                        );
+                        throw ex;
+                    }
                 }
                 String actorType = isCustomer ? "CUSTOMER" : "AGENT";
 
