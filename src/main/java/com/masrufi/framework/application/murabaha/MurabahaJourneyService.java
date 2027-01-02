@@ -1099,11 +1099,12 @@ public class MurabahaJourneyService {
     ) {
         String validTraceparent = resolveTraceparent(traceparent);
         String idempotencyScope = assetOwnershipVerificationIdempotencyScope(actorId);
+        String normalizedActorId = actorId.trim();
         if (killSwitchService != null) {
-            killSwitchService.assertAgentAllowed(actorId);
+            killSwitchService.assertAgentAllowed(normalizedActorId);
         }
         String fp = IdempotencyStore.fingerprint(
-            "asset-ownership-verify:" + normalizeFingerprintPart(actorId)
+            "asset-ownership-verify:" + normalizedActorId
                 + "|" + normalizeFingerprintPart(caseId)
                 + "|" + normalizeFingerprintPart(supplierRef)
                 + "|" + normalizeFingerprintPart(acquisitionRef)
@@ -1118,13 +1119,14 @@ public class MurabahaJourneyService {
                 MurabahaFinancingCase financingCase = requireCaseForUpdate(caseId);
                 AgentMandate mandate = mandateRepository.findById(financingCase.getMandateId())
                     .orElseThrow(() -> new MandateViolationException("Mandate not found: " + financingCase.getMandateId()));
-                boolean isCustomer = Objects.equals(actorId, financingCase.getCustomerId());
-                boolean authorizedCaller = isCustomer || Objects.equals(actorId, mandate.getAgentId());
-                if (!authorizedCaller) {
+                Instant now = clock.instant();
+                boolean isCustomer = Objects.equals(normalizedActorId, financingCase.getCustomerId());
+                boolean isMandateAgent = Objects.equals(normalizedActorId, mandate.getAgentId());
+                if (!isCustomer && !isMandateAgent) {
                     recordDurableDeniedSecurityAudit(
                         caseId,
                         financingCase.getMandateId(),
-                        actorId,
+                        normalizedActorId,
                         "AGENT",
                         "VERIFY_PRE_SALE_ASSET_OWNERSHIP",
                         financingCase.getShariaRuleVersion(),
@@ -1135,9 +1137,38 @@ public class MurabahaJourneyService {
                         "Caller is not authorized to verify asset ownership for case: " + caseId
                     );
                 }
+                if (!isCustomer && mandate.isRevoked()) {
+                    recordDurableDeniedSecurityAudit(
+                        caseId,
+                        financingCase.getMandateId(),
+                        normalizedActorId,
+                        "AGENT",
+                        "VERIFY_PRE_SALE_ASSET_OWNERSHIP",
+                        financingCase.getShariaRuleVersion(),
+                        fapiInteractionId,
+                        validTraceparent
+                    );
+                    throw new MandateViolationException(
+                        "Mandate has been revoked: " + mandate.getMandateId()
+                    );
+                }
+                if (!isCustomer && now.isAfter(mandate.getExpiresAt())) {
+                    recordDurableDeniedSecurityAudit(
+                        caseId,
+                        financingCase.getMandateId(),
+                        normalizedActorId,
+                        "AGENT",
+                        "VERIFY_PRE_SALE_ASSET_OWNERSHIP",
+                        financingCase.getShariaRuleVersion(),
+                        fapiInteractionId,
+                        validTraceparent
+                    );
+                    throw new MandateViolationException(
+                        "Mandate expired at " + mandate.getExpiresAt()
+                    );
+                }
                 String actorType = isCustomer ? "CUSTOMER" : "AGENT";
 
-                Instant now = clock.instant();
                 MurabahaFinancingCase.AssetOwnershipVerificationReceipt receipt;
                 try {
                     receipt = financingCase.verifyPreSaleAssetOwnership(
@@ -1152,7 +1183,7 @@ public class MurabahaJourneyService {
                     emitAuditEvent(
                         caseId,
                         financingCase.getMandateId(),
-                        actorId,
+                        normalizedActorId,
                         actorType,
                         "VERIFY_PRE_SALE_ASSET_OWNERSHIP",
                         "DENIED",
@@ -1176,7 +1207,7 @@ public class MurabahaJourneyService {
                             emitAuditEvent(
                                 caseId,
                                 financingCase.getMandateId(),
-                                actorId,
+                                normalizedActorId,
                                 actorType,
                                 "VERIFY_PRE_SALE_ASSET_OWNERSHIP",
                                 "DENIED",
@@ -1231,7 +1262,7 @@ public class MurabahaJourneyService {
                 emitAuditEvent(
                     caseId,
                     savedCase.getMandateId(),
-                    actorId,
+                    normalizedActorId,
                     actorType,
                     "VERIFY_PRE_SALE_ASSET_OWNERSHIP",
                     "ALLOWED",
