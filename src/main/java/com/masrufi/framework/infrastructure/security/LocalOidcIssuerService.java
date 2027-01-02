@@ -189,8 +189,8 @@ public class LocalOidcIssuerService {
     }
 
     private String resolveOrigin(String requestOrigin) {
-        if (requestOrigin != null && !requestOrigin.isBlank()) {
-            return requestOrigin.replaceAll("/+$", "");
+        if (isSafeLoopbackOrigin(requestOrigin)) {
+            return requestOrigin.trim().replaceAll("/+$", "");
         }
         return oidcProperties.getPublicBaseUrl().replaceAll("/+$", "");
     }
@@ -198,6 +198,36 @@ public class LocalOidcIssuerService {
     private void ensureEnabled() {
         if (!enabled) {
             throw new UnsupportedOperationException("Local OIDC issuer is disabled");
+        }
+    }
+
+    static boolean isSafeLoopbackOrigin(String url) {
+        if (url == null || url.isBlank()) {
+            return false;
+        }
+        String trimmed = url.trim();
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            if (Character.isISOControl(c) || Character.isWhitespace(c)) {
+                return false;
+            }
+        }
+        try {
+            URI uri = URI.create(trimmed);
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+            if (!"http".equals(scheme) && !"https".equals(scheme)) {
+                return false;
+            }
+            if (uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+                return false;
+            }
+            String path = uri.getRawPath();
+            if (path != null && !path.isEmpty() && !"/".equals(path)) {
+                return false;
+            }
+            return isLoopbackOrigin(trimmed);
+        } catch (IllegalArgumentException ex) {
+            return false;
         }
     }
 

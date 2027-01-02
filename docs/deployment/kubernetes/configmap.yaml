@@ -41,12 +41,12 @@ data:
           properties:
             enable.idempotence: true
     server:
-      port: 8000
+      port: ${PORT:8000}
       forward-headers-strategy: framework
       shutdown: graceful
     management:
       server:
-        port: 8080
+        port: ${MANAGEMENT_SERVER_PORT:8080}
       endpoints:
         web:
           exposure:
@@ -72,11 +72,9 @@ data:
         console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} [%thread] %-5level [%X{correlationId}] %logger{36} - %msg%n"
 
   database.host: "postgres-service.database.svc.cluster.local"
-  database.port: "5432"
   database.name: "masrufi_db"
   database.params: "sslmode=verify-full&prepareThreshold=0"
   redis.host: "redis-service.cache.svc.cluster.local"
-  redis.port: "6379"
   kafka.bootstrap-servers: "kafka-service.messaging.svc.cluster.local:9092"
   fapi2.issuer: "https://auth.masrufi.example"
   fapi2.audience: "https://api.masrufi.example"

@@ -12,4 +12,5 @@ USER nonroot:nonroot
 ENV PORT=8080
 EXPOSE 8080
 STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 CMD ["java", "-jar", "/app/app.jar", "--healthcheck"]
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
