@@ -8,10 +8,10 @@ cumulative_cucumber_tags: "@mvp or @mvp2 or @mvp3 or @mvp4"
 zero_tests_deleted_or_weakened: true
 unit_contract_gate_command: "gradle clean check --no-daemon"
 acceptance_gate_command: "gradle test --tests com.masrufi.framework.acceptance.RunMsfAcceptanceSuite -Dcucumber.filter.tags='@mvp or @mvp2 or @mvp3 or @mvp4' --no-daemon"
-jacoco_line_coverage: 93.22% (5166/5542)
+jacoco_line_coverage: 93.23% (5188/5565)
 jacoco_class_coverage: 99.50% (201/202)
-jacoco_branch_coverage: 73.53% (1353/1840)
-junit_totals: suites=62, tests=203, failures=0, errors=0, skipped=0
+jacoco_branch_coverage: 73.43% (1360/1852)
+junit_totals: suites=62, tests=204, failures=0, errors=0, skipped=0
 cucumber_totals: total=39, executed_passed=39, deferred_preexisting=0
 locked_grader_sha256:
   - 3369e8232b36e1c07009e5a07323392b97240691bdf4213f859a52399295a5fc  src/test/resources/features/msf/06_msf_j3_repay.feature
@@ -93,7 +93,7 @@ locked_grader_sha256:
 - MSF ADM guardrails and change rules :: An engaged kill switch stops the agent from starting murabaha cases | PASS
 - MSF ADM guardrails and change rules :: The murabaha contract stays backward compatible | PASS
 
-## 3. UNIT_CONTRACT_INTEGRATION (gradle clean check — 62 suites, 203 tests, 0 skipped)
+## 3. UNIT_CONTRACT_INTEGRATION (gradle clean check — 62 suites, 204 tests, 0 skipped)
 - Examples | tests=2 | failures=0 | errors=0 | skipped=0 | PASS
 - Examples | tests=2 | failures=0 | errors=0 | skipped=0 | PASS
 - Examples | tests=2 | failures=0 | errors=0 | skipped=0 | PASS
@@ -121,7 +121,7 @@ locked_grader_sha256:
 - com.masrufi.framework.application.idempotency.FinancialIdempotencyServiceTest | tests=3 | failures=0 | errors=0 | skipped=0 | PASS
 - com.masrufi.framework.application.loan.LoanOrchestrationServiceTest | tests=2 | failures=0 | errors=0 | skipped=0 | PASS
 - com.masrufi.framework.application.murabaha.AgentKillSwitchServiceTest | tests=3 | failures=0 | errors=0 | skipped=0 | PASS
-- com.masrufi.framework.application.murabaha.MurabahaAssetOwnershipIdempotencyIntegrationTest | tests=2 | failures=0 | errors=0 | skipped=0 | PASS
+- com.masrufi.framework.application.murabaha.MurabahaAssetOwnershipIdempotencyIntegrationTest | tests=3 | failures=0 | errors=0 | skipped=0 | PASS
 - com.masrufi.framework.application.murabaha.MurabahaIdempotencyAndOutboxUnitTest | tests=3 | failures=0 | errors=0 | skipped=0 | PASS
 - com.masrufi.framework.application.murabaha.MurabahaObservabilityAndRedactionTest | tests=3 | failures=0 | errors=0 | skipped=0 | PASS
 - com.masrufi.framework.application.murabaha.ProductFamilyBoundaryGuardTest | tests=3 | failures=0 | errors=0 | skipped=0 | PASS

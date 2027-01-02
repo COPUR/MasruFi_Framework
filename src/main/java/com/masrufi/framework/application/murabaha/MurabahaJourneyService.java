@@ -1086,7 +1086,7 @@ public class MurabahaJourneyService {
         return value == null ? "" : value.trim();
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = {MurabahaStateConflictException.class, ShariaComplianceException.class})
     public AssetOwnershipVerificationResult verifyPreSaleAssetOwnership(
         String idempotencyKey,
         String fapiInteractionId,
@@ -1121,6 +1121,16 @@ public class MurabahaJourneyService {
                 boolean isCustomer = Objects.equals(actorId, financingCase.getCustomerId());
                 boolean authorizedCaller = isCustomer || Objects.equals(actorId, mandate.getAgentId());
                 if (!authorizedCaller) {
+                    recordDurableDeniedSecurityAudit(
+                        caseId,
+                        financingCase.getMandateId(),
+                        actorId,
+                        "AGENT",
+                        "VERIFY_PRE_SALE_ASSET_OWNERSHIP",
+                        financingCase.getShariaRuleVersion(),
+                        fapiInteractionId,
+                        validTraceparent
+                    );
                     throw new MandateViolationException(
                         "Caller is not authorized to verify asset ownership for case: " + caseId
                     );
@@ -1520,17 +1530,69 @@ public class MurabahaJourneyService {
             extraFields.put("mandateId", mandateId);
             extraFields.put("traceAttributes", traceAttributes);
 
-            auditService.recordJourneyAuditTrace(
-                decisionStage,
-                caseId,
-                safeActorId,
-                safeFapiId,
-                traceparent,
-                outcome,
-                "Murabaha stage " + decisionStage + " [" + outcome + "]",
-                extraFields
-            );
+            if (AuditService.OUTCOME_DENIED.equals(outcome)) {
+                auditService.recordDeniedJourneyAuditTrace(
+                    decisionStage,
+                    caseId,
+                    safeActorId,
+                    safeFapiId,
+                    traceparent,
+                    "Murabaha stage " + decisionStage + " [" + outcome + "]",
+                    extraFields
+                );
+            } else {
+                auditService.recordJourneyAuditTrace(
+                    decisionStage,
+                    caseId,
+                    safeActorId,
+                    safeFapiId,
+                    traceparent,
+                    outcome,
+                    "Murabaha stage " + decisionStage + " [" + outcome + "]",
+                    extraFields
+                );
+            }
         }
+    }
+
+    private void recordDurableDeniedSecurityAudit(
+        String caseId,
+        String mandateId,
+        String actorId,
+        String actorType,
+        String decisionStage,
+        String shariaRuleVersion,
+        String fapiInteractionId,
+        String traceparent
+    ) {
+        if (!observabilityProperties.isEnabled() || auditService == null) {
+            return;
+        }
+        boolean redact = observabilityProperties.isRedactSecrets();
+        String safeActorId = redact ? SecretRedactor.redact(actorId) : actorId;
+        String safeRuleVersion = redact ? SecretRedactor.redact(shariaRuleVersion) : shariaRuleVersion;
+        String safeFapiId = redact ? SecretRedactor.redact(fapiInteractionId) : fapiInteractionId;
+
+        Map<String, Object> traceAttributes = new LinkedHashMap<>();
+        traceAttributes.put("agent.id", safeActorId);
+        traceAttributes.put("mandate.id", mandateId);
+
+        Map<String, Object> extraFields = new LinkedHashMap<>();
+        extraFields.put("shariaRuleVersion", safeRuleVersion);
+        extraFields.put("decisionStage", decisionStage);
+        extraFields.put("actorType", actorType);
+        extraFields.put("mandateId", mandateId);
+        extraFields.put("traceAttributes", traceAttributes);
+
+        auditService.recordDeniedJourneyAuditTrace(
+            decisionStage,
+            caseId,
+            safeActorId,
+            safeFapiId,
+            traceparent,
+            "Murabaha stage " + decisionStage + " [DENIED]",
+            extraFields
+        );
     }
 
     private void emitConfirmedEvent(

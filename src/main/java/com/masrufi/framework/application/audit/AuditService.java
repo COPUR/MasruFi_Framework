@@ -305,6 +305,34 @@ public class AuditService {
         );
     }
 
+    /**
+     * Durably persists a DENIED journey audit trace in an independent transaction so the compliance
+     * record survives even if the caller's business transaction rolls back (BIAN audit rule).
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public SecurityAuditLogRecord recordDeniedJourneyAuditTrace(
+        String eventType,
+        String entityId,
+        String actorId,
+        String fapiInteractionId,
+        String traceparent,
+        String detailSummary,
+        Map<String, Object> extraFields
+    ) {
+        return persistAuditRecord(
+            eventType,
+            entityId,
+            actorId,
+            null,
+            fapiInteractionId,
+            null,
+            traceparent,
+            OUTCOME_DENIED,
+            detailSummary,
+            extraFields
+        );
+    }
+
     @Transactional
     public SecurityAuditLogRecord recordUnifiedAudit(
         String ceType,

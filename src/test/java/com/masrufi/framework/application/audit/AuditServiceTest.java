@@ -153,6 +153,19 @@ class AuditServiceTest {
         JsonNode parsedOverflow = assertDoesNotThrowParse(truncatedRecord.metadataJson());
         assertTrue(parsedOverflow.path("metadata").path("_truncated").asBoolean(false));
         assertEquals("Oversized metadata test", parsedOverflow.path("detailSummary").asText());
+
+        SecurityAuditLogRecord deniedJourneyAudit = auditService.recordDeniedJourneyAuditTrace(
+            "VERIFY_PRE_SALE_ASSET_OWNERSHIP",
+            "case-audit-1",
+            "intruder-1",
+            fapiId,
+            null,
+            "Murabaha stage VERIFY_PRE_SALE_ASSET_OWNERSHIP [DENIED]",
+            Map.of("mandateId", "mnd-1")
+        );
+        assertEquals(AuditService.OUTCOME_DENIED, deniedJourneyAudit.outcome());
+        assertEquals("VERIFY_PRE_SALE_ASSET_OWNERSHIP", deniedJourneyAudit.eventType());
+        assertEquals("case-audit-1", deniedJourneyAudit.entityId());
     }
 
     private static JsonNode assertDoesNotThrowParse(String json) {

@@ -3,6 +3,9 @@ package com.masrufi.framework.application.murabaha;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.masrufi.framework.application.audit.AuditService;
+import com.masrufi.framework.application.audit.SecurityAuditLogRecord;
+import com.masrufi.framework.application.audit.SecurityAuditLogRepositoryPort;
 import com.masrufi.framework.application.service.IdempotencyConflictException;
 import com.masrufi.framework.contracts.MurabahaContractCompatibilityValidator;
 import com.masrufi.framework.domain.murabaha.journey.AgentMandate;
@@ -47,6 +50,9 @@ class MurabahaAssetOwnershipIdempotencyIntegrationTest {
 
     @Autowired
     private OutboxEventSpringDataRepository outboxRepository;
+
+    @Autowired
+    private SecurityAuditLogRepositoryPort auditLogRepository;
 
     @Test
     void enforcesIdempotentReplayConflictDetectionBoundedScopeOptimisticLockingAndAsyncApi() throws Exception {
@@ -227,7 +233,11 @@ class MurabahaAssetOwnershipIdempotencyIntegrationTest {
                 && "evt.msf.murabaha.audit.v1".equals(e.getCeType())
                 && e.getPayloadJson().contains("VERIFY_PRE_SALE_ASSET_OWNERSHIP"))
             .toList();
-        assertThat(auditEvents).hasSize(2);
+        assertThat(auditEvents).hasSize(3);
+        assertThat(auditEvents.stream().filter(e -> e.getPayloadJson().contains("\"outcome\":\"ALLOWED\"")).count())
+            .isEqualTo(2L);
+        assertThat(auditEvents.stream().filter(e -> e.getPayloadJson().contains("\"outcome\":\"DENIED\"")).count())
+            .isEqualTo(1L);
         assertThat(auditEvents.stream().anyMatch(e -> e.getPayloadJson().contains("\"actorType\":\"AGENT\""))).isTrue();
         assertThat(auditEvents.stream().anyMatch(e -> e.getPayloadJson().contains("\"actorType\":\"CUSTOMER\""))).isTrue();
 
@@ -301,6 +311,133 @@ class MurabahaAssetOwnershipIdempotencyIntegrationTest {
             .filter(e -> caseId.equals(e.getPartitionKey())
                 && "evt.msf.murabaha.asset-ownership-verified.v1".equals(e.getCeType()))
             .count()).isZero();
+    }
+
+    @Test
+    void durablyPersistsDeniedShariaAuditAndOutboxWithoutCorruptingStateOnRejectionOrConflict() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String caseId = "CASE-MSF72-AUDIT-" + suffix;
+        String mandateId = "MND-MSF72-AUDIT-" + suffix;
+        String customerId = "CUST-MSF72-AUDIT-" + suffix;
+        String agentId = "AGENT-MSF72-AUDIT-" + suffix;
+        String acqRef = "ACQ-AUDIT-" + suffix;
+        String evidenceRef = "RCPT-AUDIT-" + suffix;
+
+        mandateRepository.save(new AgentMandate(
+            mandateId,
+            agentId,
+            customerId,
+            Set.of("msf:murabaha:request", "msf:murabaha:schedule"),
+            20_000_000L,
+            50_000_000L,
+            "AED",
+            Set.of("VEHICLE"),
+            MANDATE_EXPIRY
+        ));
+        caseRepository.save(shariaApprovedCase(caseId, mandateId, customerId));
+
+        // 1. Unauthorized caller rolls back business tx yet durably commits DENIED audit via REQUIRES_NEW
+        assertThatThrownBy(() -> journeyService.verifyPreSaleAssetOwnership(
+            "idem-unauth-audit-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            "INTRUDER-AUDIT-" + suffix,
+            caseId,
+            "SUP-MSF72",
+            acqRef,
+            evidenceRef
+        )).isInstanceOf(MandateViolationException.class);
+        assertThat(receiptRepository.findByCaseId(caseId)).isEmpty();
+        assertThat(auditLogRepository.findByEntityId(caseId))
+            .anyMatch(r -> "VERIFY_PRE_SALE_ASSET_OWNERSHIP".equals(r.eventType())
+                && AuditService.OUTCOME_DENIED.equals(r.outcome())
+                && ("INTRUDER-AUDIT-" + suffix).equals(r.actorId()));
+
+        // 2. Missing ownership evidence fails closed and durably commits DENIED audit outbox + log
+        assertThatThrownBy(() -> journeyService.verifyPreSaleAssetOwnership(
+            "idem-missing-audit-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            agentId,
+            caseId,
+            "SUP-MSF72",
+            acqRef,
+            "   "
+        )).isInstanceOf(MurabahaStateConflictException.class);
+        assertThat(receiptRepository.findByCaseId(caseId)).isEmpty();
+        assertThat(caseRepository.findById(caseId).orElseThrow().isFinancierAssetOwned()).isFalse();
+
+        List<OutboxEventJpaEntity> missingDeniedOutbox = outboxRepository.findAll().stream()
+            .filter(e -> caseId.equals(e.getPartitionKey())
+                && "evt.msf.murabaha.audit.v1".equals(e.getCeType())
+                && e.getPayloadJson().contains("\"decisionStage\":\"VERIFY_PRE_SALE_ASSET_OWNERSHIP\"")
+                && e.getPayloadJson().contains("\"outcome\":\"DENIED\""))
+            .toList();
+        assertThat(missingDeniedOutbox).hasSize(1);
+        assertThat(auditLogRepository.findByEntityId(caseId))
+            .anyMatch(r -> "VERIFY_PRE_SALE_ASSET_OWNERSHIP".equals(r.eventType())
+                && AuditService.OUTCOME_DENIED.equals(r.outcome())
+                && agentId.equals(r.actorId()));
+
+        // 3. Valid verification succeeds, then conflicting evidence under a new key commits DENIED audit with zero state corruption
+        MurabahaJourneyService.AssetOwnershipVerificationResult verified =
+            journeyService.verifyPreSaleAssetOwnership(
+                "idem-ok-audit-" + suffix,
+                UUID.randomUUID().toString(),
+                null,
+                agentId,
+                caseId,
+                "SUP-MSF72",
+                acqRef,
+                evidenceRef
+            );
+        assertThat(verified.verified()).isTrue();
+
+        assertThatThrownBy(() -> journeyService.verifyPreSaleAssetOwnership(
+            "idem-conflict-audit-" + suffix,
+            UUID.randomUUID().toString(),
+            null,
+            agentId,
+            caseId,
+            "SUP-MSF72",
+            acqRef,
+            "CONFLICTING-RCPT-" + suffix
+        ))
+            .isInstanceOf(MurabahaStateConflictException.class)
+            .hasMessageContaining("conflicting evidence");
+
+        AssetOwnershipReceiptJpaEntity persisted = receiptRepository.findByCaseId(caseId).orElseThrow();
+        assertThat(persisted.getOwnershipEvidenceRef()).isEqualTo(evidenceRef);
+        assertThat(persisted.getVersion()).isEqualTo(0L);
+        assertThat(caseRepository.findById(caseId).orElseThrow().getAssetOwnershipEvidenceRef())
+            .isEqualTo(evidenceRef);
+
+        List<OutboxEventJpaEntity> allDeniedOutbox = outboxRepository.findAll().stream()
+            .filter(e -> caseId.equals(e.getPartitionKey())
+                && "evt.msf.murabaha.audit.v1".equals(e.getCeType())
+                && e.getPayloadJson().contains("\"decisionStage\":\"VERIFY_PRE_SALE_ASSET_OWNERSHIP\"")
+                && e.getPayloadJson().contains("\"outcome\":\"DENIED\""))
+            .toList();
+        assertThat(allDeniedOutbox).hasSize(2);
+
+        MurabahaContractCompatibilityValidator validator = new MurabahaContractCompatibilityValidator();
+        List<MurabahaContractCompatibilityValidator.EventEnvelope> envelopes = allDeniedOutbox.stream()
+            .map(e -> new MurabahaContractCompatibilityValidator.EventEnvelope(
+                e.getTopic(),
+                e.getCeId(),
+                e.getCeType(),
+                e.getCeSpecVersion(),
+                e.getCeSource(),
+                e.getCeTime().toString(),
+                e.getTraceparent(),
+                e.getMandateId(),
+                e.getPayloadJson()
+            ))
+            .toList();
+        assertThat(validator.validateAsyncApiEvents(
+            Path.of("docs/contracts/asyncapi/msf-murabaha-events-v1.yaml"),
+            envelopes
+        )).isEmpty();
     }
 
     private MurabahaFinancingCase shariaApprovedCase(String caseId, String mandateId, String customerId) {

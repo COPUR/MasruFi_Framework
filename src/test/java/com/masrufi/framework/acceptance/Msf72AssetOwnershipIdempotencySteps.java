@@ -168,7 +168,7 @@ public class Msf72AssetOwnershipIdempotencySteps {
     }
 
     @Then("it fails closed with an explicit error and zero state corruption")
-    public void itFailsClosedWithAnExplicitErrorAndZeroStateCorruption() {
+    public void itFailsClosedWithAnExplicitErrorAndZeroStateCorruption() throws IOException {
         assertThat(firstResult).isNull();
         assertThat(lastFailure).isInstanceOf(MurabahaStateConflictException.class);
         assertThat(receiptRepository.findByCaseId(currentCaseId)).isEmpty();
@@ -177,6 +177,14 @@ public class Msf72AssetOwnershipIdempotencySteps {
             .filter(e -> currentCaseId.equals(e.getPartitionKey())
                 && "evt.msf.murabaha.asset-ownership-verified.v1".equals(e.getCeType()))
             .count()).isZero();
+        List<OutboxEventJpaEntity> deniedAudits = outboxRepository.findAll().stream()
+            .filter(e -> currentCaseId.equals(e.getPartitionKey())
+                && "evt.msf.murabaha.audit.v1".equals(e.getCeType())
+                && e.getPayloadJson().contains("\"decisionStage\":\"VERIFY_PRE_SALE_ASSET_OWNERSHIP\"")
+                && e.getPayloadJson().contains("\"outcome\":\"DENIED\""))
+            .toList();
+        assertThat(deniedAudits).hasSize(1);
+        assertEventsConformToAsyncApi(deniedAudits);
     }
 
     @Given("a verified Murabaha asset ownership receipt for {string} with a recorded idempotency key")
